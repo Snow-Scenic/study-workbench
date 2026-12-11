@@ -49,14 +49,36 @@ class YukeJobManager:
     def start(self):
         core = getattr(self, "_core", None) or self._build_core({})
         with self._lock:
-            self._require_state(in_=("ready",), msg="只有 ready 状态可以开始执行")
+            self._require_state(in_=("ready", "stopped"),
+                                msg="只有 ready 或 stopped 状态可以开始执行")
             job = self._job
+            resumed = job["state"] == "stopped"
+            if resumed:
+                # 已完成/已跳过/失败任务保持原状，只把暂停中的任务重新放回队列。
+                # pct 不清零：真实核心会继续读取服务器进度，模拟核心的回调也保持单调。
+                for task in job["tasks"].values():
+                    if task["status"] == "stopped":
+                        task["status"] = "pending"
+                        task["detail"] = "等待继续执行"
+                        task.pop("ended_at", None)
+                if not any(t["status"] == "pending" for t in job["tasks"].values()):
+                    raise YukeStateError("没有可继续执行的任务")
+                job["_resume_count"] = int(job.get("_resume_count", 0)) + 1
+                job["events"].append({
+                    "ts": round(_now(), 3), "level": "info", "event": "resume",
+                    "task_id": None, "msg": "继续执行未完成任务",
+                })
+            self._stop_event = threading.Event()
+            job["_stop_flag"] = False
             job["state"] = "running"
-            job["started_at"] = _now()
+            if job["started_at"] is None:
+                job["started_at"] = _now()
+            job["ended_at"] = None
+            job["summary"] = None
             self._thread = threading.Thread(
                 target=self._run_execute, args=(core,), daemon=True)
             self._thread.start()
-        return {"ok": True, "state": "running"}
+        return {"ok": True, "state": "running", "resumed": resumed}
 
     def stop(self):
         with self._lock:
@@ -80,24 +102,32 @@ class YukeJobManager:
             self._thread = None
         return {"ok": True, "state": "idle"}
 
-    def snapshot(self):
+    def snapshot(self, *, summary_only=False):
         with self._lock:
-            if self._job is None:
-                return {"ok": True, "state": "idle", "stop_requested": False,
-                        "stats": _zero_stats(), "params_masked": None,
-                        "workers": [], "current": None, "tasks": [],
-                        "logs": [], "summary": None, "error": None}
             j = self._job
-            tasks = [dict(t) for t in j["tasks"].values()]
+            if j is None:
+                snapshot = {"ok": True, "state": "idle", "stop_requested": False,
+                            "discovered": 0, "stats": _zero_stats()}
+                if not summary_only:
+                    snapshot.update(params_masked=None, workers=[], current=None, tasks=[],
+                                    logs=[], summary=None, error=None)
+                return snapshot
+            snapshot = {
+                "ok": True,
+                "state": j["state"],
+                "stop_requested": bool(j.get("_stop_flag")),
+                "discovered": len(j["discovery_ids"]) if j["state"] == "analyzing" else len(j["tasks"]),
+                "stats": _compute_stats(j["tasks"].values()),
+            }
+            if summary_only:
+                return snapshot
+            tasks = j["tasks"].values()
             workers = [{"id": t["id"], "name": t["name"], "kind": t["kind"],
                         "pct": t["pct"]}
                        for t in tasks if t["status"] == "running"]
             current = max(workers, key=lambda w: w["pct"]) if workers else None
             return {
-                "ok": True,
-                "state": j["state"],
-                "stop_requested": bool(j.get("_stop_flag")),
-                "stats": _compute_stats(tasks),
+                **snapshot,
                 "params_masked": {k: ("***" if k in SENSITIVE_FIELDS else v)
                                   for k, v in j["params"].items()},
                 "workers": workers,
@@ -122,6 +152,7 @@ class YukeJobManager:
                 "state": "analyzing",
                 "params": dict(clean_params),
                 "tasks": {},
+                "discovery_ids": set(),
                 "events": deque(maxlen=200),
                 "summary": None,
                 "error": None,
@@ -158,7 +189,9 @@ class YukeJobManager:
         try:
             with self._lock:
                 job = self._job
-                task_list = [dict(t) for t in job["tasks"].values()]
+                # 续跑不把已完成、已跳过或失败的任务再次交给核心。
+                task_list = [dict(t) for t in job["tasks"].values()
+                             if t["status"] == "pending"]
                 params = dict(job["params"])
             summary = core.execute(
                 params, task_list,
@@ -171,7 +204,9 @@ class YukeJobManager:
                 if job is None or job["state"] != "running":
                     return
                 self._finalize_running_tasks(was_stopped)
-                job["summary"] = summary
+                job["summary"] = (
+                    _task_summary(job["tasks"].values())
+                    if job.get("_resume_count") else summary)
                 job["ended_at"] = _now()
                 job["state"] = "stopped" if was_stopped else "finished"
         except Exception as exc:                 # noqa: BLE001
@@ -199,12 +234,14 @@ class YukeJobManager:
     def _emit_log(self, level, event, msg="", task_id=None):
         with self._lock:
             if self._job is not None:
+                if self._job["state"] == "analyzing" and event == "discover" and task_id is not None:
+                    self._job["discovery_ids"].add(str(task_id))
                 self._job["events"].append({
                     "ts": round(_now(), 3), "level": level, "event": event,
                     "task_id": task_id, "msg": str(msg)[:200],
                 })
 
-    def _emit_task(self, task_id, status=None, pct=None, detail=None):
+    def _emit_task(self, task_id, status=None, pct=None, detail=None, absolute=False):
         with self._lock:
             if self._job is None:
                 return
@@ -214,8 +251,10 @@ class YukeJobManager:
             if status is not None:
                 t["status"] = status
             if pct is not None:
-                pct = max(0, min(100, int(pct)))
-                if pct >= t["pct"]:              # 单调不减
+                pct = max(0, min(100, int(round(float(pct)))))
+                # 本地估算保持单调递增；平台回读值（absolute）允许回落，
+                # 否则续跑/暂停后界面会一直挂着已经失效的旧百分比。
+                if absolute or pct >= t["pct"]:
                     t["pct"] = pct
             if detail is not None:
                 t["detail"] = str(detail)[:200]
@@ -251,3 +290,14 @@ def _compute_stats(tasks):
             "skipped": c["skipped"], "failed": c["failed"],
             "stopped": c["stopped"], "active": c["running"],
             "queued": c["pending"]}
+
+
+def _task_summary(tasks):
+    """从完整任务集合生成跨暂停轮次的最终汇总。"""
+    items = list(tasks)
+    counts = {"completed": 0, "skipped": 0, "failed": 0, "stopped": 0}
+    for task in items:
+        status = task.get("status")
+        if status in counts:
+            counts[status] += 1
+    return {"total": len(items), **counts}

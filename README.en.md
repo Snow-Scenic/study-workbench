@@ -6,7 +6,7 @@ A Windows desktop tool centered on Yuketang course-progress management. It has b
 
 > **Verified real-access platforms: Changjiang Yuketang and Nanjing Agricultural University Yuketang.** Select the platform that matches your account in the application. The required parameters and where to obtain cookies differ between the platforms; follow the platform-specific guidance in the interface.
 
-The project ships with no question-bank data, course material, or account data.
+The EXE includes a public sample bank with seven questions covering all six supported question types. Select it under Question Bank to begin practicing.
 
 ![Yuketang course console configuration](docs/screenshots/yuketang-config.png)
 
@@ -28,7 +28,7 @@ Download the latest `StudyWorkbench.Desktop.*.exe` from [Releases](../../release
 
 - It opens the application directly, without a command window.
 - Python, Node.js, and a development environment are not required.
-- On first launch, it creates `study_workbench_data.json` and `question_banks\` beside the EXE for local data.
+- On first launch, it creates `study_workbench_data.json` beside the EXE for progress. Imported question banks are saved in `question_banks\` beside it.
 - Move or back up the EXE together with those files to retain your study history.
 
 ### Use the Yuketang course console
@@ -92,7 +92,7 @@ python -m pip install pyinstaller
 .\build.bat
 ```
 
-The script creates a windowed, portable EXE in `dist`. Run it from a new writable folder before publishing, and follow the [release checklist](docs/RELEASE.md).
+The script creates `dist\StudyWorkbench.Desktop.v1.3.1.exe`, a windowed, portable EXE with the sample bank included. You can share this single file. Run it from a new writable folder before publishing, and follow the [release checklist](docs/RELEASE.md).
 
 ## Project layout
 

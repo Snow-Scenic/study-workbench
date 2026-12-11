@@ -1,12 +1,12 @@
 // question-render.js — 当前题目的渲染（六种题型 + 右栏解析）
 'use strict';
 
-function renderCurrentQuestion() {
+function renderCurrentQuestion({ animateEntry = true } = {}) {
     if (practiceQuestions.length === 0) { finishPractice(); return; }
     if (currentQuestionIndex >= practiceQuestions.length) { finishPractice(); return; }
     const q = practiceQuestions[currentQuestionIndex];
     document.getElementById('progressText').textContent =
-        `共 ${practiceQuestions.length} 题 | 第 ${currentQuestionIndex + 1}/${practiceQuestions.length} 题 | ${q.sectionLabel || ''}`;
+        `第 ${currentQuestionIndex + 1} / ${practiceQuestions.length} 题`;
 
     // Desktop WebView may execute individual script files in isolated lexical
     // environments.  Read the shared map through `window` instead of relying
@@ -34,36 +34,69 @@ function renderCurrentQuestion() {
         ({ bodyHtml, feedback } = renderOptions(q, answered, isMulti, selectedAnswers));
     }
 
-        const animClass = qAnimDir === 'next' ? 'anim-next' : (qAnimDir === 'prev' ? 'anim-prev' : '');
+    const animClass = !animateEntry ? 'question-refresh' :
+        (qAnimDir === 'next' ? 'anim-next' : (qAnimDir === 'prev' ? 'anim-prev' : ''));
     qAnimDir = '';
 
     document.getElementById('questionsContainer').innerHTML = `
     <div class="question-card ${animClass} ${answered ? 'answered ' : ''}${answered === 'correct' ? 'correct' : (answered === 'wrong' ? 'wrong' : '')}">
-      <div class="q-meta"><span class="q-type ${typeClass}">${typeLabel}</span><span class="q-number">#${currentQuestionIndex + 1}</span></div>
+      <div class="q-meta"><span class="q-type ${typeClass}">${typeLabel}</span></div>
       <div class="q-text">${q.q}</div>
       ${bodyHtml}
       ${feedback}
       ${renderCardFooter(q, answered, isMulti)}
     </div>`;
-    const card = document.querySelector('.question-card');
-    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
     refreshSidebar();
     updateNotePanel(q);
-    updateProgressUI();
 }
 
-/** 顶部进度条联动 */
-function updateProgressUI() {
+/** 进度表示已作答数量，题号独立于进度条。 */
+function updateProgressUI(done, total, isReview, animateAdvance = false) {
     const fill = document.getElementById('progressFill');
-    const header = document.querySelector('.header');
-    if (!fill || !header) return;
-    if (currentMode !== 'idle' && practiceQuestions.length > 0) {
-        fill.style.width = ((currentQuestionIndex + 1) / practiceQuestions.length * 100) + '%';
-        header.classList.add('practicing');
-    } else {
-        fill.style.width = '0%';
-        header.classList.remove('practicing');
-    }
+    const track = document.getElementById('practiceProgress');
+    const row = document.getElementById('practiceProgressRow');
+    const coverage = document.getElementById('practiceCoverage');
+    if (!fill || !track || !row || !coverage) return;
+
+    const pct = total > 0 ? Math.min(100, done / total * 100) : 0;
+    const label = isReview ? '本轮已答' : '已答';
+    coverage.hidden = row.hidden = total === 0;
+    coverage.textContent = total > 0 ? `${label} ${done} / ${total}` : '';
+    track.setAttribute('aria-label', isReview ? '本轮错题作答进度' : '题库作答进度');
+    track.setAttribute('aria-valuemax', String(Math.max(1, total)));
+    track.setAttribute('aria-valuenow', String(done));
+    track.setAttribute('aria-valuetext', coverage.textContent);
+    setQuizProgressFill(fill, pct, animateAdvance);
+}
+
+const quizProgressStates = new WeakMap();
+
+function setQuizProgressFill(fill, pct, animateAdvance = false) {
+    const previous = quizProgressStates.get(fill);
+    if (previous?.pct === pct) return;
+
+    const play = animateAdvance && pct > (previous?.pct ?? 0) && typeof fill.animate === 'function' &&
+        !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    previous?.motion?.cancel();
+    const state = { pct, motion: null };
+    quizProgressStates.set(fill, state);
+    fill.classList.toggle('is-advancing', play);
+    fill.classList.toggle('has-progress', pct > 0);
+    fill.style.width = pct + '%';
+    if (!play) return;
+
+    const motion = fill.animate([
+        { '--quiz-progress-flare': '0.85' },
+        { '--quiz-progress-flare': '1', offset: 0.22 },
+        { '--quiz-progress-flare': '0' },
+    ], { duration: 280, easing: 'ease-out' });
+    state.motion = motion;
+    motion.finished.catch(() => {}).finally(() => {
+        if (quizProgressStates.get(fill) === state) {
+            state.motion = null;
+            fill.classList.remove('is-advancing');
+        }
+    });
 }
 
 /** 匹配题渲染 */
@@ -114,7 +147,7 @@ function renderMatching(q, answered) {
     let feedback = '';
     if (answered) {
         const correct = answered === 'correct';
-        feedback = `<div class="feedback show ${correct ? 'correct-fb' : 'wrong-fb'}">${correct ? (window.UI ? UI.icon('check') : '') + ' 全部正确！' : (window.UI ? UI.icon('x') : '') + ' 存在错误配对。'}</div>`;
+        feedback = `<div class="feedback show ${correct ? 'correct-fb' : 'wrong-fb'}" role="status">${correct ? (window.UI ? UI.icon('check') : '') + ' 全部正确！' : (window.UI ? UI.icon('x') : '') + ' 存在错误配对。'}</div>`;
     }
     return { bodyHtml, feedback };
 }
@@ -134,7 +167,7 @@ function renderOptions(q, answered, isMulti, selectedAnswers) {
             else if (!isMulti && answeredMap[q.id + '_chosen'] === idx) cls += ' selected';
         }
         const letter = String.fromCharCode(65 + idx);
-        const click = answered ? '' : `onclick="selectOption('${q.id}',${idx},'${q.type}')"`;
+        const click = answered ? '' : `onclick="selectOption(event,'${q.id}',${idx},'${q.type}')"`;
         const icon = answered ? renderResultIcon(q, idx, isMulti, selectedAnswers) : '';
         optHtml += `<li class="option-item ${cls}" ${click}><span class="option-letter">${letter}</span><span>${opt}</span>${icon}</li>`;
     });
@@ -146,7 +179,7 @@ function renderOptions(q, answered, isMulti, selectedAnswers) {
         const ansText = isMulti
             ? (Array.isArray(q.ans) ? q.ans.map(a => String.fromCharCode(65 + a)).join('、') : String.fromCharCode(65 + q.ans))
             : String.fromCharCode(65 + q.ans);
-        feedback = `<div class="feedback show ${correct ? 'correct-fb' : 'wrong-fb'}">${correct ? (window.UI ? UI.icon('check') : '') + ' 回答正确！' : (window.UI ? UI.icon('x') : '') + ' 回答错误。'} ${!correct ? `<span class="correct-answer-text">正确答案：${ansText}</span>` : ''}</div>`;
+        feedback = `<div class="feedback show ${correct ? 'correct-fb' : 'wrong-fb'}" role="status">${correct ? (window.UI ? UI.icon('check') : '') + ' 回答正确！' : (window.UI ? UI.icon('x') : '') + ' 回答错误。'} ${!correct ? `<span class="correct-answer-text">正确答案：${ansText}</span>` : ''}</div>`;
     }
     return { bodyHtml, feedback };
 }
@@ -155,13 +188,10 @@ function renderOptions(q, answered, isMulti, selectedAnswers) {
 function renderResultIcon(q, idx, isMulti, selectedAnswers) {
     const iconCheck = window.UI ? UI.icon('check') : '✓';
     const iconX = window.UI ? UI.icon('x') : '✗';
-    if (isMulti) {
-        if (Array.isArray(q.ans) && q.ans.includes(idx)) return `<span class="result-icon" style="color:var(--success);">${iconCheck}</span>`;
-        if (selectedAnswers.includes(idx)) return `<span class="result-icon" style="color:var(--danger);">${iconX}</span>`;
-        return '';
-    }
-    if (idx === q.ans) return `<span class="result-icon" style="color:var(--success);">${iconCheck}</span>`;
-    if (answeredMap[q.id + '_chosen'] === idx) return `<span class="result-icon" style="color:var(--danger);">${iconX}</span>`;
+    const choices = Array.isArray(q.ans) ? q.ans : [q.ans];
+    if (choices.includes(idx)) return `<span class="result-icon" role="img" aria-label="正确选项">${iconCheck}</span>`;
+    const selected = isMulti ? selectedAnswers.includes(idx) : answeredMap[q.id + '_chosen'] === idx;
+    if (selected) return `<span class="result-icon" role="img" aria-label="错误选项">${iconX}</span>`;
     return '';
 }
 
@@ -177,7 +207,7 @@ function renderCardFooter(q, answered, isMulti) {
             ? `<button class="btn btn-outline btn-sm" onclick="prevQuestion()">${window.UI ? UI.icon('chevron-left') : ''} 上一题</button>`
             : '<span></span>';
         const noteBtn = hasNoteContent(q)
-            ? `<button class="btn btn-outline btn-sm note-trigger${noteOpen ? ' open' : ''}" onclick="toggleNotePanel()">${window.UI ? UI.icon('file-text') : ''} 解析<span class="nt-icon">❯</span></button>`
+            ? `<button class="btn btn-outline btn-sm note-trigger${noteOpen ? ' open' : ''}" onclick="toggleNotePanel()" aria-controls="notePanel" aria-expanded="${noteOpen}">${window.UI ? UI.icon('file-text') : ''} 解析<span class="nt-icon" aria-hidden="true">❯</span></button>`
             : '';
         return '<div class="card-nav">'
             + prevBtn
@@ -186,7 +216,7 @@ function renderCardFooter(q, answered, isMulti) {
     }
     if (isMulti) {
         return '<div class="multi-submit">'
-            + `<button class="btn btn-success btn-sm" onclick="submitMulti('${q.id}')">确认提交</button></div>`;
+            + `<button class="btn btn-success btn-sm" onclick="submitMulti(event,'${q.id}')">确认提交</button></div>`;
     }
     return '';
 }
@@ -237,8 +267,11 @@ function hideNotePanel() {
 
 /** 同步卡片底部箭头方向（开→◀ 收起，关→▶ 展开） */
 function syncNoteTrigger() {
-    const btn = document.querySelector('.question-card .note-trigger');
-    if (btn) btn.classList.toggle('open', noteOpen);
+    const btn = document.querySelector('#questionsContainer .note-trigger');
+    if (btn) {
+        btn.classList.toggle('open', noteOpen);
+        btn.setAttribute('aria-expanded', String(noteOpen));
+    }
 }
 
 // 显式挂载到 window

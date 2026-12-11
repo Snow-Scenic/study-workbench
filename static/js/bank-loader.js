@@ -1,7 +1,7 @@
 // bank-loader.js — 题库数据核心：扁平化、校验、应用（三处重复逻辑的唯一实现）
 'use strict';
 
-/** 将 questionBank 展开为带分类信息的扁平数组，并更新总题数显示 */
+/** 将 questionBank 展开为带分类信息的扁平数组 */
 function initAllQuestions() {
     const qb = window.questionBank || (typeof questionBank !== 'undefined' ? questionBank : {});
     const aq = [];
@@ -14,8 +14,6 @@ function initAllQuestions() {
     }
     window.allQuestions = aq;
     if (typeof allQuestions !== 'undefined') allQuestions = aq;
-    const countEl = document.getElementById('totalCount');
-    if (countEl) countEl.textContent = aq.length;
 }
 
 /**
@@ -141,17 +139,11 @@ function afterBankLoaded(bankName, totalQ) {
     if (typeof tabsIntroPending !== 'undefined') tabsIntroPending = true;
     if (typeof renderSectionTabs === 'function') renderSectionTabs();
     if (typeof updateStats === 'function') updateStats();
-    const bss = document.getElementById('bankSelectScreen');
-    if (bss) bss.style.display = 'none';
+    if (typeof hideBankSelectScreen === 'function') hideBankSelectScreen();
     if (typeof hideImportScreen === 'function') hideImportScreen();
 
-    // 同步更新首页最近学习卡片
-    if (document.getElementById('homeBankName')) document.getElementById('homeBankName').textContent = bankName;
-    if (document.getElementById('homeBankCount')) document.getElementById('homeBankCount').textContent = totalQ + ' 题';
-    if (document.getElementById('homeProgressText')) document.getElementById('homeProgressText').textContent = '已就绪 · 点击继续练习';
-
     if (window.AppShell && typeof window.AppShell.navigate === 'function') {
-        window.AppShell.navigate('practice');
+        window.AppShell.navigate('practice', { source: 'bank-load' });
     }
 
     const iconBook = (window.UI && typeof window.UI.icon === 'function') ? window.UI.icon('book') : '';

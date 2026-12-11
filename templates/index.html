@@ -9,9 +9,8 @@
     <link rel="stylesheet" href="/static/css/shell.css?v=2.0">
     <link rel="stylesheet" href="/static/css/components.css?v=2.0">
     <link rel="stylesheet" href="/static/css/pages.css?v=2.0">
-    <link rel="stylesheet" href="/static/css/yuketang.css?v=2.0">
     <script>
-    // 服务端在脚本加载前注入 EXE 同目录的便携状态。
+    // 服务端在脚本加载前注入程序同目录的便携状态。
     window.__PORTABLE_STATE__ = {{PORTABLE_STATE_JSON}};
     (function (state) {
         var storage = state && state.storage;
@@ -47,7 +46,7 @@
         window.desktopToggleMaximize = window.desktopToggleMaximize || function() {
             if (window.pywebview && window.pywebview.api && typeof window.pywebview.api.toggle_maximize === 'function') {
                 window.pywebview.api.toggle_maximize().then(function(isMax) {
-                    if (typeof window.updateMaximizeIcon === 'function') window.updateMaximizeIcon(isMax);
+                    if (typeof isMax === 'boolean' && typeof window.updateMaximizeIcon === 'function') window.updateMaximizeIcon(isMax);
                 }).catch(function(){});
             }
         };
@@ -137,18 +136,43 @@
         })();
 
         window.desktopDragWindow = window.desktopDragWindow || function(event) {
-            if (!event || event.button !== 0 || !window.pywebview ||
-                    typeof window.pywebview._jsApiCallback !== 'function') return false;
+            if (!event || event.button !== 0) return false;
+            var api = window.pywebview && window.pywebview.api;
+            var hasApiMove = api && typeof api.move_by === 'function';
+            var hasInternal = window.pywebview && typeof window.pywebview._jsApiCallback === 'function';
+            if (!hasApiMove && !hasInternal) return false;
+
             event.preventDefault();
-            var initialX = event.clientX;
-            var initialY = event.clientY;
+            var lastScreenX = event.screenX;
+            var lastScreenY = event.screenY;
+            var accX = 0;
+            var accY = 0;
+            var inFlight = false;
+
+            function pump() {
+                if (inFlight || (!accX && !accY)) return;
+                var dx = accX;
+                var dy = accY;
+                accX = 0;
+                accY = 0;
+                if (hasApiMove) {
+                    inFlight = true;
+                    api.move_by(dx, dy).catch(function() {}).finally(function() {
+                        inFlight = false;
+                        pump();
+                    });
+                } else {
+                    window.pywebview._jsApiCallback('pywebviewMoveWindow', [dx, dy], 'move');
+                }
+            }
 
             function onPointerMove(moveEvent) {
-                window.pywebview._jsApiCallback(
-                    'pywebviewMoveWindow',
-                    [moveEvent.screenX - initialX, moveEvent.screenY - initialY],
-                    'move'
-                );
+                // 立即消费位移，避免宿主回调有延迟时累计漂移。
+                accX += moveEvent.screenX - lastScreenX;
+                accY += moveEvent.screenY - lastScreenY;
+                lastScreenX = moveEvent.screenX;
+                lastScreenY = moveEvent.screenY;
+                pump();
             }
             function onPointerUp() {
                 window.removeEventListener('pointermove', onPointerMove);
@@ -170,7 +194,7 @@
     })();
     </script>
 </head>
-<body>
+<body data-view="idle">
 
 <!-- Windows 11 Frameless Resize Handles (8 方向原生拖拽缩放边界) -->
 <div class="win-resize-handle top" onpointerdown="return desktopStartResize('top', event)" aria-hidden="true"></div>
@@ -298,85 +322,40 @@
         <main class="workbench-body">
             <!-- 1. 工作台首页视图 (Home View) -->
             <section class="view-panel active" id="view-home">
-                <div style="max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px;">
-                    <!-- 继续学习卡片 -->
-                    <div class="question-card" id="homeContinueCard" style="padding: 24px;">
-                        <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 12px;">
+                <div class="home-overview">
+                    <section class="question-card home-continue-card" id="homeContinueCard" aria-labelledby="homeBankName">
+                        <div class="home-continue-heading">
                             <div>
-                                <span class="q-type" style="background: var(--accent-subtle); color: var(--accent);">最近学习</span>
-                                <h2 style="font-size: 1.25rem; font-weight: 600; margin-top: 8px;" id="homeBankName">准备开始练习</h2>
+                                <h2 id="homeBankName">选择题库开始练习</h2>
+                                <p id="homeProgressText">可从内置示例题开始，也可以导入自己的题库。</p>
                             </div>
-                            <span class="stat-chip" id="homeBankCount">0 题</span>
-                        </div>
-                        <div class="progress-row" style="margin-bottom: 16px;">
-                            <div class="progress-track" style="height: 6px;"><div class="progress-fill" id="homeProgressFill" style="width: 0%;"></div></div>
-                            <span class="progress-text" id="homeProgressText">尚未加载题库</span>
-                        </div>
-                        <div style="display: flex; gap: 10px; align-items: center;">
-                            <button class="btn btn-primary" onclick="resumeHomePractice();">
-                                <span data-icon="play"></span> 继续练习
-                            </button>
-                            <button class="btn btn-outline" onclick="showBankSelectScreen();">
-                                <span data-icon="book"></span> 选择其他题库
+                            <button class="btn btn-primary" type="button" onclick="resumeHomePractice()">
+                                <span data-icon="play"></span><span id="homePracticeAction">选择题库</span>
                             </button>
                         </div>
-                    </div>
+                        <div class="progress-row home-bank-progress" id="homeBankProgress" hidden>
+                            <div class="progress-track" aria-hidden="true"><div class="progress-fill" id="homeProgressFill"></div></div>
+                            <span class="progress-text" id="homeBankCount"></span>
+                        </div>
+                    </section>
 
-                    <!-- 快捷功能分区网格 (WinUI 3 Action Card Matrix · 对标 Windows 11 设置与仪表盘) -->
                     <div class="win-card-grid">
-                        <div class="win-action-card" onclick="resumeHomePractice();">
-                            <div class="win-card-icon blue"><span data-icon="play"></span></div>
-                            <div class="win-card-text">
-                                <div class="win-card-title">题库练习</div>
-                                <div class="win-card-desc">专注答题 · 自动记录对错与解析</div>
-                            </div>
-                            <div class="win-card-arrow">›</div>
-                        </div>
-
-                        <div class="win-action-card" onclick="AppShell.navigate('banks');">
-                            <div class="win-card-icon purple"><span data-icon="book"></span></div>
-                            <div class="win-card-text">
-                                <div class="win-card-title">题库管理</div>
-                                <div class="win-card-desc">本地 JSON 题库切换与文件导入</div>
-                            </div>
-                            <div class="win-card-arrow">›</div>
-                        </div>
-
-                        <div class="win-action-card" onclick="AppShell.navigate('review');">
-                            <div class="win-card-icon amber"><span data-icon="repeat"></span></div>
-                            <div class="win-card-text">
-                                <div class="win-card-title">错题巩固</div>
-                                <div class="win-card-desc">针对易错题目分级强化，连对移出</div>
-                            </div>
-                            <div class="win-card-arrow">›</div>
-                        </div>
-
-                        <div class="win-action-card" onclick="AppShell.navigate('yuketang');">
-                            <div class="win-card-icon green"><span data-icon="graduation-cap"></span></div>
-                            <div class="win-card-text">
-                                <div class="win-card-title">雨课堂控制台</div>
-                                <div class="win-card-desc">自动化学习调度与多线程任务监控</div>
-                            </div>
-                            <div class="win-card-arrow">›</div>
-                        </div>
-
-                        <div class="win-action-card" onclick="AppShell.navigate('stats');">
-                            <div class="win-card-icon blue"><span data-icon="bar-chart"></span></div>
-                            <div class="win-card-text">
-                                <div class="win-card-title">数据统计</div>
-                                <div class="win-card-desc">环形正确率仪表盘与题型掌握度</div>
-                            </div>
-                            <div class="win-card-arrow">›</div>
-                        </div>
-
-                        <div class="win-action-card" onclick="AppShell.navigate('settings');">
-                            <div class="win-card-icon slate"><span data-icon="sliders"></span></div>
-                            <div class="win-card-text">
-                                <div class="win-card-title">系统设置</div>
-                                <div class="win-card-desc">深浅色主题切换与答题规则配置</div>
-                            </div>
-                            <div class="win-card-arrow">›</div>
-                        </div>
+                        <button class="win-action-card" type="button" onclick="AppShell.navigate('review')">
+                            <span class="win-card-icon amber"><span data-icon="repeat"></span></span>
+                            <span class="win-card-text">
+                                <span class="win-card-title">复习错题</span>
+                                <span class="win-card-desc" id="homeReviewDetail">还没有收录错题</span>
+                            </span>
+                            <span class="win-card-arrow" aria-hidden="true">›</span>
+                        </button>
+                        <button class="win-action-card" type="button" onclick="AppShell.navigate('yuketang')">
+                            <span class="win-card-icon blue"><span data-icon="graduation-cap"></span></span>
+                            <span class="win-card-text">
+                                <span class="win-card-title" id="homeCourseAction">配置课程</span>
+                                <span class="win-card-desc" id="homeCourseDetail">尚未分析课程</span>
+                            </span>
+                            <span class="win-card-arrow" aria-hidden="true">›</span>
+                        </button>
                     </div>
                 </div>
             </section>
@@ -385,30 +364,19 @@
             <section class="view-panel" id="view-practice">
                 <div class="top-zone">
                     <div class="header">
-                        <div class="header-top">
-                            <div class="brand">
-                                <span class="seal">题</span>
-                                <h1 id="appTitle">题库练习</h1>
-                            </div>
-                            <div class="header-actions">
-                                <button class="btn btn-outline btn-sm" onclick="showBankSelectScreen()" title="切换题库"><span data-icon="book"></span> 题库</button>
-                                <button class="btn btn-outline btn-sm" onclick="showImportDialog()" title="导入题库"><span data-icon="upload"></span> 导入</button>
-                            </div>
+                        <div class="practice-heading">
+                            <h1 id="appTitle">题库练习</h1>
+                            <span class="practice-coverage" id="practiceCoverage" hidden></span>
+                            <span class="progress-text" id="progressText">尚未选择题库</span>
                         </div>
-                        <div class="stats-bar page-stats">
-                            <span class="stat-chip">总题数 <span class="num" id="totalCount">0</span></span>
-                            <span class="stat-chip">总已做 <span class="num" id="totalDoneCount">0</span></span>
-                            <span class="stat-chip">本次已做 <span class="num" id="sessionDoneCount">0</span></span>
-                            <span class="stat-chip">总错题 <span class="num" id="totalWrongCount">0</span></span>
-                            <span class="stat-chip">本次错题 <span class="num" id="sessionWrongCount">0</span></span>
-                            <span class="stat-chip">正确率 <span class="num" id="accuracy">--</span></span>
-                        </div>
-                        <div class="progress-row">
-                            <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
-                            <span class="progress-text" id="progressText">准备开始练习</span>
+                        <div class="progress-row" id="practiceProgressRow" hidden>
+                            <div class="progress-track" id="practiceProgress" role="progressbar" aria-label="题库作答进度"
+                                 aria-valuemin="0" aria-valuemax="1" aria-valuenow="0">
+                                <div class="progress-fill" id="progressFill"></div>
+                            </div>
                         </div>
                     </div>
-    <div class="section-tabs-row" id="sectionTabsRow">
+                    <div class="section-tabs-row" id="sectionTabsRow">
                         <div class="section-tabs" id="sectionTabs"></div>
                         <button class="tabs-toggle" id="tabsToggle" style="display:none;" onclick="toggleTabsDrawer()" title="展开全部分类"><span class="tt-icon">❯</span></button>
                     </div>
@@ -419,16 +387,18 @@
                     </div>
                 </div>
 
-                <div class="container">
-                    <div id="questionsContainer"></div>
-                    <aside id="notePanel"></aside>
+                <div class="container practice-content">
+                    <div id="questionsContainer">
+                        <div class="empty-state">通过顶部「切换题库」选择题库，即可开始练习。</div>
+                    </div>
+                    <aside id="notePanel" aria-label="题目解析"></aside>
                     <div class="sidebar" id="sidebar">
                         <div class="sidebar-content" id="sidebarContent"></div>
                     </div>
                     <div class="bottom-bar" id="bottomBar">
                         <div class="bottom-bar-inner">
                             <div class="bar-group" id="groupStart">
-                                <button class="btn btn-primary" onclick="startPractice()" id="btnStart"><span data-icon="play"></span> 开始练习</button>
+                                <button class="btn btn-primary" onclick="startPractice()" id="btnStart" style="display:none"><span data-icon="play"></span> 开始练习</button>
                                 <label id="priorityLabel" class="chk-label">
                                     <input type="checkbox" id="priorityNew" checked> 优先未做
                                 </label>
@@ -554,34 +524,27 @@
 
             <!-- 7. 雨课堂控制台视图 (Yuketang View) -->
             <section class="view-panel" id="view-yuketang">
-                <div class="yk-app" style="min-height: auto; height: auto;">
-                    <!-- 顶栏状态指示条（嵌入工作台模式） -->
-                    <div class="yk-status-bar-card" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; padding: 12px 18px; background: var(--surface-main); border: 1px solid var(--hairline-strong); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm);">
-                        <div style="display: flex; align-items: center; gap: 10px;">
+                <p id="courseLoading" role="status" class="muted">正在打开课程控制台…</p>
+                <div class="yk-app" id="embeddedCourse" hidden style="min-height: auto; height: auto;">
+                    <!-- 课程与当前阶段 -->
+                    <header class="yk-command-bar">
+                        <div class="yk-command-identity">
                             <span class="yk-seal">雨</span>
                             <div>
-                                <h2 style="font-size: 0.98rem; font-weight: 600; margin: 0;">雨课堂自动化控制台</h2>
-                                <span style="font-size: 0.74rem; color: var(--text-tertiary); font-family: var(--font-mono);">YUKETANG AUTOMATION CONSOLE</span>
+                                <h2>雨课堂</h2>
                             </div>
-                            <span class="state-badge" id="stateBadge" style="margin-left: 8px;"><i class="dot"></i><b id="stateText">空闲</b></span>
                         </div>
-                        <div class="hud-chips" id="hudChips" style="display: flex; gap: 8px; flex-wrap: wrap;">
-                            <span class="chip"><b id="stTotal">0</b><i>任务总数</i></span>
-                            <span class="chip ok"><b id="stDone">0</b><i>已完成</i></span>
-                            <span class="chip warn"><b id="stActive">0</b><i>进行中</i></span>
-                            <span class="chip"><b id="stQueued">0</b><i>排队中</i></span>
-                            <span class="chip bad"><b id="stFailed">0</b><i>失败</i></span>
+                        <div class="yk-command-context">
+                            <span class="mock-badge" id="mockBadge">长江雨课堂</span>
+                            <span class="state-badge" id="stateBadge"><i class="dot"></i><b id="stateText" role="status">待配置</b></span>
                         </div>
-                        <div>
-                            <span class="mock-badge" id="mockBadge">长江雨课堂 · changjiang.yuketang.cn</span>
-                        </div>
-                    </div>
+                    </header>
 
                     <!-- 配置面板 (idle 态) -->
                     <section class="yk-config" id="configPanel">
                         <div class="cfg-card">
-                            <h2>课程接入参数</h2>
-                            <p class="muted">真实模式连接所选雨课堂平台；认证字段默认只存内存。填入「演示参数」可离线体验全流程。</p>
+                            <h2>配置课程</h2>
+                            <p class="muted">选择平台并填入课程参数。也可以载入演示参数，离线试用。</p>
                             <div class="cfg-grid cfg-auth">
                                 <label>平台<select id="f_platform_host" onchange="updatePlatformGuide()"><option value="changjiang.yuketang.cn">长江雨课堂</option><option value="njauyjs.yuketang.cn">南京农业大学雨课堂</option></select></label>
                                 <label>课堂 ID<input id="f_classroom_id" placeholder="如 12345678"></label>
@@ -590,9 +553,9 @@
                                 <label>CSRF 令牌<input id="f_csrf_token" type="password" placeholder="Cookie: csrftoken"></label>
                                 <label>会话 ID<input id="f_session_id" type="password" placeholder="Cookie: sessionid"></label>
                             </div>
-                            <label class="cfg-credential-option"><input type="checkbox" id="f_remember_auth"><span><b>记住登录凭据</b><small>将课堂与 Cookie 参数明文写入 EXE 同目录的 study_workbench_data.json；仅建议在个人电脑开启。</small></span></label>
+                            <label class="cfg-credential-option"><input type="checkbox" id="f_remember_auth"><span><b>记住登录凭据</b><small>将课堂与 Cookie 参数明文写入程序同目录的 study_workbench_data.json；仅建议在个人电脑开启。</small></span></label>
                             <details class="run-params">
-                                <summary>运行参数（对应原脚本 .env 配置）</summary>
+                                <summary>高级运行参数</summary>
                                 <div class="cfg-grid">
                                     <label>视频倍速<input id="f_video_speed" value="1.5"></label>
                                     <label>心跳间隔（秒）<input id="f_heartbeat_interval" value="5"></label>
@@ -608,33 +571,20 @@
                                 </div>
                             </details>
                             <div class="cfg-actions">
-                                <button class="btn btn-outline" onclick="fillDemoParams()">一键填入演示参数</button>
-                                <button class="btn btn-primary yk-btn-lg" id="btnAnalyze" onclick="doAnalyze()">分析课程结构</button>
+                                <button class="btn btn-outline" onclick="fillDemoParams()">填入演示参数</button>
+                                <button class="btn btn-primary yk-btn-lg" id="btnAnalyze" onclick="doAnalyze()">分析课程</button>
                             </div>
-                            <p class="err" id="cfgError"></p>
+                            <p class="err" id="cfgError" role="status"></p>
                         </div>
 
                         <aside class="yk-side">
                             <div class="side-card">
-                                <h4>获取配置参数</h4>
+                                <h4>参数填写指引</h4>
                                 <ol class="side-steps">
                                     <li><b id="guideCourseTitle">课堂参数</b><span id="guideCourse">课程目录页 URL 中提取：<br><code class="g-code">classroom_id = 12345678</code><code class="g-code">sign = your_sign</code></span></li>
                                     <li><b id="guideCookieTitle">Cookie 参数</b><span id="guideCookie">F12 → Application → Cookies：<br><code class="g-code">csrftoken / sessionid / uv_id</code></span></li>
                                 </ol>
                                 <p class="g-tip" id="guideTip">uv_id 即「学校 ID」；三个值分别填入左侧对应输入框</p>
-                            </div>
-                            <div class="side-card">
-                                <h4>工作原理</h4>
-                                <ul class="g-flow">
-                                    <li><b>课程分析</b>遍历章节，识别视频与图文</li>
-                                    <li><b>任务筛选</b>提取未完成的 leaf 节点</li>
-                                    <li><b>视频模拟</b>播放事件序列＋定时心跳</li>
-                                    <li><b>图文打卡</b>阅读停留后确认已读</li>
-                                    <li><b>进度同步</b>实时状态、断点续看</li>
-                                </ul>
-                            </div>
-                            <div class="side-card demo-note">
-                                双模式：演示参数＝离线体验；真实参数＝连接所选平台。
                             </div>
                         </aside>
                     </section>
@@ -642,42 +592,57 @@
                     <!-- 扫描视图 (analyzing) -->
                     <section class="yk-scanning" id="scanPanel" hidden>
                         <div class="scan-core">
-                            <div class="scan-ring"><div class="scan-sweep"></div><div class="scan-core-dot"></div></div>
-                            <h2>正在扫描课程</h2>
-                            <p class="scan-phase" id="scanPhase">正在获取课程数据</p>
-                            <p class="scan-count">已发现 <b id="discovered">0</b> 个任务</p>
+                            <header class="scan-heading">
+                                <div><h2>正在分析课程</h2><p class="scan-phase" id="scanPhase">正在读取课程章节</p></div>
+                                <div class="scan-count"><b id="discovered">0</b><span>已发现任务</span></div>
+                            </header>
+                            <div class="scan-track" aria-hidden="true"><i></i></div>
+                            <ul class="scan-events" id="scanRecent" aria-label="最近发现的任务" hidden></ul>
                         </div>
                     </section>
 
                     <!-- 主控台：Timeline + Execution Core -->
-                    <main class="yk-console" id="consolePanel" hidden>
-                        <aside class="yk-timeline-wrap panel">
-                            <h3>课程时间线</h3>
-                            <ol class="timeline" id="timeline"></ol>
-                        </aside>
-                        <section class="yk-exec">
-                            <div class="exec-current panel">
-                                <h4>当前任务</h4>
+                    <section class="yk-console" id="consolePanel" aria-label="课程任务" hidden>
+                        <section class="yk-exec panel">
+                            <header class="yk-run-heading">
+                                <h3>课程进度</h3>
+                                <b class="yk-run-state" id="runPanelState">待启动</b>
+                            </header>
+                            <div class="yk-run-progress">
+                                <div class="yk-run-progress-label"><span>已处理任务</span><strong><b id="runProgressDone">0</b> / <span id="runProgressTotal">0</span></strong></div>
+                                <div class="yk-run-progress-track"><i id="runProgressBar"></i></div>
+                                <div class="yk-run-breakdown" id="runProgressBreakdown" aria-live="polite"></div>
+                            </div>
+                            <div class="exec-current" id="execCurrent">
+                                <h4 id="currentTaskTitle">当前任务</h4>
                                 <div id="curBody"><p class="muted">暂无执行中的任务</p></div>
                             </div>
-                            <div class="exec-workers panel">
+                            <div class="exec-workers" id="execWorkers">
                                 <h4>执行线程</h4>
                                 <div id="workersBox"><p class="muted">空闲 · 无执行线程</p></div>
                             </div>
-                            <div class="terminal-banner" id="terminalBanner" hidden></div>
+                            <div class="terminal-banner" id="terminalBanner" role="status" hidden></div>
+                            <p class="exec-error" id="execError" role="status" hidden></p>
                             <div class="exec-actions" id="execActions"></div>
                         </section>
-                    </main>
-
-                    <!-- 迷你终端 -->
-                    <footer class="yk-logs" style="margin-top: 14px;">
-                        <div class="term">
-                            <div class="term-head">
-                                <span data-icon="terminal" style="margin-right: 6px;"></span>
-                                <b>系统控制台日志</b><i id="logCount">0 条</i>
+                        <aside class="yk-timeline-wrap panel">
+                            <div class="yk-panel-heading">
+                                <h3>课程时间线</h3>
+                                <small id="timelineCount">0 项</small>
                             </div>
-                            <pre class="term-body mono" id="logTail"></pre>
-                        </div>
+                            <ol class="timeline" id="timeline" tabindex="0" aria-label="课程时间线"></ol>
+                        </aside>
+                    </section>
+
+                    <!-- 运行日志：默认折叠，仅在需要时展开。 -->
+                    <footer class="yk-logs" style="margin-top: 14px;">
+                        <details class="term yk-log-disclosure">
+                            <summary class="term-head">
+                                <span data-icon="terminal" style="margin-right: 6px;"></span>
+                                <b>运行日志</b><i id="logCount">0 条</i><span class="yk-log-chevron" aria-hidden="true"></span>
+                            </summary>
+                            <div class="yk-log-content"><pre class="term-body mono" id="logTail"></pre></div>
+                        </details>
                     </footer>
                 </div>
             </section>
@@ -686,7 +651,7 @@
 </div>
 
 <!-- ===== 题库选择界面（启动首屏 / 弹窗层，兼容测试与模态）===== -->
-<div id="bankSelectScreen" class="bank-select-screen">
+<div id="bankSelectScreen" class="bank-select-screen" hidden>
     <div class="bank-panel">
         <div class="panel-head">
             <span class="seal">题</span>
@@ -697,8 +662,8 @@
         </div>
         <div class="bank-list" id="bankCards"></div>
         <div class="panel-footer">
-            <button class="btn btn-outline btn-sm" onclick="document.getElementById('bankSelectScreen').style.display='none';">关闭</button>
-            <button class="btn btn-danger-outline btn-sm" onclick="shutdownServer()"><span data-icon="power"></span> 关闭程序</button>
+            <button class="btn btn-outline btn-sm" onclick="hideBankSelectScreen()">关闭</button>
+            <button class="btn btn-outline btn-sm" onclick="showImportDialog()"><span data-icon="upload"></span> 导入题库</button>
         </div>
     </div>
 </div>
@@ -744,7 +709,7 @@
     </div>
 </div>
 
-<!-- 脚本体系：严格按照 基础图标 → 全局状态 → 存储持久化 → 界面与弹窗 → 题库数据核心 → 导入界面 → 格式说明 → 题库选择 → 题目渲染 → 答题 → 匹配 → 练习流程 → 分类导航 → 统计 → 雨课堂 → 外壳路由控制器 → 入口 的顺序加载 -->
+<!-- 工作台脚本按依赖顺序加载，课程控制台首次打开时单独加载。 -->
 <script src="/static/js/icons.js?v=2.7.1"></script>
 <script src="/static/js/state.js?v=2.7.1"></script>
 <script src="/static/js/storage.js?v=2.7.1"></script>
@@ -759,7 +724,6 @@
 <script src="/static/js/practice.js?v=2.7.1"></script>
 <script src="/static/js/navigation.js?v=2.7.1"></script>
 <script src="/static/js/stats.js?v=2.7.1"></script>
-<script src="/static/js/yuketang.js?v=2.7.1"></script>
 <script src="/static/js/app-shell.js?v=2.7.1"></script>
 <script src="/static/js/main.js?v=2.7.1"></script>
 </body>

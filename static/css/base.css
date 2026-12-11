@@ -48,19 +48,19 @@
     --font-mono: "Cascadia Code", "Geist Mono", "SF Mono", "JetBrains Mono", Consolas, "Courier New", monospace;
 
     /* ---- 现代交互与流体动效系统 (Windows Interaction & Motion System Tokens) ---- */
-    --duration-micro: 110ms;       /* 80-120ms: hover, active, pressed, icon toggle */
-    --duration-comp: 220ms;        /* 180-240ms: popup, tooltip, tab indicator, badges */
-    --duration-layout: 340ms;      /* 300-360ms: sidebar collapse/reflow, card morph */
-    --duration-nav: 300ms;         /* 280-340ms: drill-in, forward connected animation */
-    --duration-back: 180ms;        /* 160-200ms: direct back deceleration (faster than forward) */
+    --duration-micro: 100ms;       /* pressed, hover, icon toggle：反馈必须先于内容变化 */
+    --duration-comp: 200ms;        /* popup, tooltip, tab indicator, badges */
+    --duration-layout: 300ms;      /* sidebar collapse/reflow, card morph */
+    --duration-nav: 260ms;         /* drill-in, forward connected animation */
+    --duration-back: 200ms;        /* 返回比前进更直接 */
 
-    --duration-spring: 360ms;      /* 物理回弹持续时间（由280ms调优至360ms，舒适不急促） */
+    --duration-spring: 320ms;      /* 仅用于落位与边界回弹，不拖慢高频操作 */
     --ease-enter: cubic-bezier(0.1, 0.9, 0.2, 1);    /* 到达/泊停: 快启动，微惯性泊停 */
     --ease-exit: cubic-bezier(0.7, 0, 0.84, 0);       /* 离开: 开始稳，加速退出 */
     --ease-move: cubic-bezier(0.2, 0, 0, 1);          /* 布局重排/连续变宽 */
-    --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);  /* 物理微弹性手感 */
-    --ease-spring-bounce: cubic-bezier(0.175, 0.885, 0.32, 1.275); /* 超越回弹手感 */
-    --ease-spring-soft: cubic-bezier(0.34, 1.25, 0.64, 1); /* 柔和回弹手感 */
+    --ease-spring: cubic-bezier(0.22, 1.12, 0.36, 1); /* 克制的落位回弹 */
+    --ease-spring-bounce: cubic-bezier(0.22, 1.16, 0.36, 1); /* 小幅超越，不做夸张弹跳 */
+    --ease-spring-soft: cubic-bezier(0.22, 1.06, 0.36, 1); /* 布局变化的柔和泊停 */
     --ease-back: cubic-bezier(0.25, 1, 0.5, 1);       /* 快速返回直达减速 */
 
     --duration-fast: var(--duration-micro);
@@ -87,8 +87,17 @@
     --radius: var(--radius-lg);
     --font: var(--font-sans);
     --font-serif: var(--font-sans);
-    --transition: all var(--duration-fast) var(--ease-out);
-    --transition-slow: all var(--duration-slow) var(--ease-standard);
+    --transition: background-color var(--duration-fast) var(--ease-out),
+                  border-color var(--duration-fast) var(--ease-out),
+                  color var(--duration-fast) var(--ease-out),
+                  box-shadow var(--duration-fast) var(--ease-out),
+                  opacity var(--duration-fast) var(--ease-out),
+                  transform var(--duration-comp) var(--ease-enter);
+    --transition-slow: background-color var(--duration-slow) var(--ease-standard),
+                       border-color var(--duration-slow) var(--ease-standard),
+                       box-shadow var(--duration-slow) var(--ease-standard),
+                       opacity var(--duration-slow) var(--ease-standard),
+                       transform var(--duration-slow) var(--ease-standard);
 
     /* 字号与间距 */
     --fs-xs: 0.75rem;
@@ -115,6 +124,23 @@
     --sc: 16, 185, 129;
     --gd: 245, 158, 11;
     --dg: 239, 68, 68;
+
+    /* ---- 统一光学系统：一个主光源，不让每张卡片各自发光 ---- */
+    --optical-key: var(--accent);
+    --optical-core-strength: 7%;
+    --optical-fill-strength: 3%;
+    --optical-rim: color-mix(in srgb, #FFFFFF 58%, var(--optical-key));
+    --optical-shift-x: 0px;
+    --optical-shift-y: -34px;
+    --optical-scale: 1;
+    --optical-opacity: 0.82;
+
+    /* ---- 选中材质：亮边负责清晰度，内透光负责质感，外晕只做落点提示 ---- */
+    --selection-fill: color-mix(in srgb, var(--accent) 9%, var(--surface-main));
+    --selection-fill-strong: color-mix(in srgb, var(--accent) 16%, var(--surface-main));
+    --selection-rim: color-mix(in srgb, var(--accent) 34%, var(--hairline-strong));
+    --selection-specular: color-mix(in srgb, #FFFFFF 76%, var(--accent));
+    --selection-glow: color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
 [data-theme="dark"] {
@@ -164,6 +190,17 @@
     --sc: 108, 203, 95;
     --gd: 252, 225, 0;
     --dg: 255, 153, 164;
+
+    --optical-core-strength: 10%;
+    --optical-fill-strength: 4%;
+    --optical-rim: color-mix(in srgb, #FFFFFF 30%, var(--optical-key));
+    --optical-opacity: 0.94;
+
+    --selection-fill: color-mix(in srgb, var(--accent) 15%, var(--surface-main));
+    --selection-fill-strong: color-mix(in srgb, var(--accent) 23%, var(--surface-main));
+    --selection-rim: color-mix(in srgb, var(--accent) 54%, var(--hairline-strong));
+    --selection-specular: color-mix(in srgb, #FFFFFF 48%, var(--accent));
+    --selection-glow: color-mix(in srgb, var(--accent) 40%, transparent);
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -245,101 +282,94 @@ body {
 @keyframes fadeInUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes modalSlideUp { from { opacity: 0; transform: translateY(14px) scale(0.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
 @keyframes cardNext {
-    0% { opacity: 0; transform: translateX(26px) scale(0.988); }
-    65% { opacity: 1; transform: translateX(-3px) scale(1.002); }
+    0% { opacity: 0; transform: translateX(16px) scale(0.992); }
+    72% { opacity: 1; transform: translateX(-1px) scale(1); }
     100% { opacity: 1; transform: translateX(0) scale(1); }
 }
 @keyframes cardPrev {
-    0% { opacity: 0; transform: translateX(-26px) scale(0.988); }
-    65% { opacity: 1; transform: translateX(3px) scale(1.002); }
+    0% { opacity: 0; transform: translateX(-16px) scale(0.992); }
+    72% { opacity: 1; transform: translateX(1px) scale(1); }
     100% { opacity: 1; transform: translateX(0) scale(1); }
 }
 @keyframes cardSpringEnter {
-    0% { opacity: 0; transform: translateY(14px) scale(0.985); }
-    65% { opacity: 1; transform: translateY(-3px) scale(1.003); }
+    0% { opacity: 0; transform: translateY(8px) scale(0.992); }
+    72% { opacity: 1; transform: translateY(-1px) scale(1); }
     100% { opacity: 1; transform: translateY(0) scale(1); }
 }
 @keyframes optionStaggerIn {
-    0% { opacity: 0; transform: translateY(10px) scale(0.985); }
-    70% { opacity: 1; transform: translateY(-2px) scale(1.003); }
+    0% { opacity: 0; transform: translateY(6px); }
+    72% { opacity: 1; transform: translateY(-1px); }
     100% { opacity: 1; transform: translateY(0) scale(1); }
 }
 @keyframes feedbackSlide { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @keyframes popIn { from { opacity: 0; transform: scale(0.92); } 60% { opacity: 1; transform: scale(1.06); } 100% { opacity: 1; transform: scale(1); } }
 
-/* ===== 原生 View Transition 浅色/深色从上至下渐变帷幕切换 ===== */
+/* ===== 原生 View Transition：从主题按钮扩开的三相水波 ===== */
+@property --theme-wave-radius {
+    syntax: '<length>';
+    inherits: false;
+    initial-value: 0px;
+}
+
 ::view-transition-old(root),
 ::view-transition-new(root) {
     animation: none;
     mix-blend-mode: normal;
 }
-::view-transition-old(root) {
+html.theme-transitioning::view-transition-old(root) {
     z-index: 1;
 }
-::view-transition-new(root) {
+html.theme-transitioning::view-transition-new(root) {
     z-index: 99999;
-    animation: themeCurtainDrop 560ms cubic-bezier(0.22, 1, 0.36, 1);
+    --theme-wave-radius: 0px;
+    -webkit-mask-image: radial-gradient(circle at var(--theme-origin-x, 50%) var(--theme-origin-y, 50%),
+        #000 0 calc(var(--theme-wave-radius) - 43px),
+        transparent calc(var(--theme-wave-radius) - 41px) calc(var(--theme-wave-radius) - 37px),
+        #000 calc(var(--theme-wave-radius) - 35px) calc(var(--theme-wave-radius) - 29px),
+        transparent calc(var(--theme-wave-radius) - 27px) calc(var(--theme-wave-radius) - 18px),
+        #000 calc(var(--theme-wave-radius) - 16px) calc(var(--theme-wave-radius) - 1px),
+        transparent calc(var(--theme-wave-radius) + 1px));
+    mask-image: radial-gradient(circle at var(--theme-origin-x, 50%) var(--theme-origin-y, 50%),
+        #000 0 calc(var(--theme-wave-radius) - 43px),
+        transparent calc(var(--theme-wave-radius) - 41px) calc(var(--theme-wave-radius) - 37px),
+        #000 calc(var(--theme-wave-radius) - 35px) calc(var(--theme-wave-radius) - 29px),
+        transparent calc(var(--theme-wave-radius) - 27px) calc(var(--theme-wave-radius) - 18px),
+        #000 calc(var(--theme-wave-radius) - 16px) calc(var(--theme-wave-radius) - 1px),
+        transparent calc(var(--theme-wave-radius) + 1px));
+    animation: themeRippleReveal 680ms cubic-bezier(0.16, 0.82, 0.22, 1) both;
 }
 
-@keyframes themeCurtainDrop {
-    0% {
-        clip-path: polygon(0 0, 100% 0, 100% 0, 0 0);
-    }
-    100% {
-        clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%);
-    }
+@keyframes themeRippleReveal {
+    from { --theme-wave-radius: 0px; }
+    to { --theme-wave-radius: calc(var(--theme-reveal-radius, 150vmax) + 46px); }
 }
 
 /* 全局色彩平滑流变（页面与组件在浅色/深色切换时的连续渐变过渡） */
-html.theme-transitioning,
-html.theme-transitioning *,
-html.theme-transitioning *::before,
-html.theme-transitioning *::after {
-    transition: background-color 450ms cubic-bezier(0.25, 1, 0.5, 1) !important,
-                color 400ms cubic-bezier(0.25, 1, 0.5, 1) !important,
-                border-color 450ms cubic-bezier(0.25, 1, 0.5, 1) !important,
-                box-shadow 450ms cubic-bezier(0.25, 1, 0.5, 1) !important,
-                fill 400ms cubic-bezier(0.25, 1, 0.5, 1) !important,
-                stroke 400ms cubic-bezier(0.25, 1, 0.5, 1) !important;
-}
-
-/* 顶部流光扫描波（从上至下冲刷渐变） */
-.theme-curtain-wave {
-    position: fixed;
-    left: 0;
-    right: 0;
-    top: -120px;
-    height: 120px;
-    pointer-events: none;
-    z-index: 100000;
-    background: linear-gradient(to bottom, transparent 0%, rgba(76, 194, 255, 0.18) 40%, rgba(76, 194, 255, 0.42) 80%, transparent 100%);
-    opacity: 0;
-    filter: blur(6px);
-}
-.theme-curtain-wave.animating {
-    animation: curtainWaveDrop 560ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-@keyframes curtainWaveDrop {
-    0% {
-        top: -120px;
-        opacity: 0.9;
-    }
-    80% {
-        opacity: 0.75;
-    }
-    100% {
-        top: calc(100vh + 60px);
-        opacity: 0;
-    }
+html.theme-transition-fallback,
+html.theme-transition-fallback *,
+html.theme-transition-fallback *::before,
+html.theme-transition-fallback *::after {
+    transition: background-color 240ms var(--ease-enter) !important,
+                color 220ms var(--ease-enter) !important,
+                border-color 240ms var(--ease-enter) !important,
+                box-shadow 240ms var(--ease-enter) !important,
+                fill 220ms var(--ease-enter) !important,
+                stroke 220ms var(--ease-enter) !important;
 }
 
 /* 减弱动画设置 */
 @media (prefers-reduced-motion: reduce) {
+    html:focus-within { scroll-behavior: auto; }
     *, *::before, *::after {
         animation-duration: 0.01ms !important;
         animation-iteration-count: 1 !important;
         transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
     }
+    ::view-transition-old(root),
+    ::view-transition-new(root),
+    ::view-transition-old(workbench-view),
+    ::view-transition-new(workbench-view) { animation: none !important; }
 }
 
 @media print {

@@ -27,7 +27,7 @@ function selectMatchItem(side, idx, qId) {
         state.pairs.splice(pairIdx, 1);
         state.selectedLeft = null;
         state.selectedRight = null;
-        renderCurrentQuestion();
+        renderCurrentQuestion({ animateEntry: false });
         return;
     }
     if (side === 'left') state.selectedLeft = idx;
@@ -39,7 +39,7 @@ function selectMatchItem(side, idx, qId) {
         state.selectedLeft = null;
         state.selectedRight = null;
     }
-    renderCurrentQuestion();
+    renderCurrentQuestion({ animateEntry: false });
 }
 
 function submitMatching(qId) {
@@ -51,7 +51,7 @@ function submitMatching(qId) {
     const correct = sortPairs(normalizeMatchingAns(q.ans));
     const equal = sorted.length === correct.length && sorted.every((p, i) => p[0] === correct[i][0] && p[1] === correct[i][1]);
     finishAnswer(qId, equal);
-    renderCurrentQuestion();
+    renderCurrentQuestion({ animateEntry: false });
 }
 
 // 显式挂载到 window

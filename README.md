@@ -26,11 +26,12 @@
 
 ### Windows EXE（推荐）
 
-从 [Releases](../../releases) 下载 `StudyWorkbench.Desktop.v1.3.0.exe`，放到单独的可写目录后双击运行。
+从 [Releases](../../releases) 下载 `StudyWorkbench.Desktop.v1.3.1.exe`，放到单独的可写目录后双击运行。
 
 - 只显示应用窗口，不会出现命令行黑框
 - 无需安装 Python；需要 Microsoft Edge WebView2 Runtime（Windows 10/11 通常已包含）
-- 首次启动会在 EXE 同目录创建 `study_workbench_data.json` 和 `question_banks\`，用于保存本地数据
+- EXE 内置「示例题库」，包含 7 道题、覆盖全部 6 种题型；打开「题库管理」选择后即可练习，无需另发题库文件
+- 首次启动会在 EXE 同目录创建 `study_workbench_data.json` 保存进度；自行导入的题库保存在同目录 `question_banks\`
 - EXE 未签名时，Windows 可能显示 SmartScreen 提示；请仅从可信 Release 下载并核对校验值
 
 > 不要在压缩包内或 `C:\Program Files\` 下直接运行；这类目录可能无法创建本地数据文件。
@@ -56,7 +57,7 @@ run_desktop.bat
 
 1. 打开「题库管理」，点击「导入题库」并选择 UTF-8 JSON 文件。
 2. 程序会将题库副本保存至 `question_banks\`；下次启动无需重复导入。
-3. 可从 [`examples/demo-bank.json`](examples/demo-bank.json) 开始。它覆盖全部支持题型，适合复制后改成自己的题库。
+3. EXE 已内置「示例题库」；源码示例见 [`examples/demo-bank.json`](examples/demo-bank.json)，可复制后改成自己的题库。
 
 ```json
 {
@@ -100,7 +101,7 @@ python -m pip install pyinstaller
 build.bat
 ```
 
-产物为 `dist\StudyWorkbench.Desktop.v1.3.0.exe`。发布前请按 [Release 发布清单](docs/RELEASE.md) 在独立可写目录中验证 EXE、导入演示题库并检查附件不含本地数据。
+产物为 `dist\StudyWorkbench.Desktop.v1.3.1.exe`，可直接发送这一个文件。发布前请按 [Release 发布清单](docs/RELEASE.md) 在独立可写目录中验证 EXE 和内置示例题库。
 
 ## 项目结构
 

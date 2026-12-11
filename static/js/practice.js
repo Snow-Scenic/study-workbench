@@ -1,7 +1,7 @@
 // practice.js — 练习流程：开始练习、洗牌、完成页、全部做完弹窗、新一轮
 'use strict';
 
-function startPractice() {
+function startPractice({ promptOnComplete = true } = {}) {
     const wr = window.wrongRecords || (typeof wrongRecords !== 'undefined' ? wrongRecords : {});
     const aq = window.allQuestions || (typeof allQuestions !== 'undefined' ? allQuestions : []);
     const qb = window.questionBank || (typeof questionBank !== 'undefined' ? questionBank : {});
@@ -36,7 +36,15 @@ function startPractice() {
     if (pNew && pNew.checked && currentMode === 'practice') {
         const unanswered = source.filter(q => !ai.has(q.id));
         if (unanswered.length === 0) {
-            showAllDoneModal(source.length);
+            if (promptOnComplete) {
+                showAllDoneModal(source.length);
+            } else {
+                currentMode = 'idle';
+                document.getElementById('btnStart').style.display = 'inline-flex';
+                document.getElementById('progressText').textContent = '本轮已完成';
+                document.getElementById('questionsContainer').innerHTML =
+                    '<div class="empty-state">当前题库已全部做完。点击「开始练习」可以开启新一轮。</div>';
+            }
             return;
         }
         practiceQuestions = shuffleArray(source);
@@ -59,8 +67,6 @@ function startPractice() {
     window.qAnimDir = qAnimDir;
     const btnStart = document.getElementById('btnStart');
     if (btnStart) btnStart.style.display = 'none';
-    const pText = document.getElementById('progressText');
-    if (pText) pText.textContent = `共 ${practiceQuestions.length} 题 | 第 ${currentQuestionIndex + 1}/${practiceQuestions.length} 题`;
     if (typeof updateStats === 'function') updateStats();
     if (typeof renderCurrentQuestion === 'function') renderCurrentQuestion();
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -96,7 +102,6 @@ function finishPractice() {
         document.getElementById('btnStart').innerHTML = `${window.UI ? UI.icon('repeat') : ''} 重新练习`;
         currentMode = 'idle';
         updateStats();
-        updateProgressUI();
         return;
     }
     const pct = Math.round((correct + wrong > 0 ? correct / (correct + wrong) : 0) * 100);
@@ -125,7 +130,6 @@ function finishPractice() {
     cleanupWrongRecords();
     currentMode = 'idle';
     updateStats();
-    updateProgressUI();
 }
 
 function showAllDoneModal(totalCount) {
@@ -172,7 +176,7 @@ function startNewRound() {
     currentMode = 'idle';
     currentQuestionIndex = 0;
     practiceQuestions = [];
-    saveToLocalStorage();
+    saveToLocalStorage({ includeBank: false });
 
     document.getElementById('btnStart').style.display = 'inline-flex';
     document.getElementById('btnStart').innerHTML = `${window.UI ? UI.icon('play') : ''} 开始练习`;
@@ -183,7 +187,6 @@ function startNewRound() {
 
     updateStats();
     renderSectionTabs();
-    updateProgressUI();
 }
 
 // 显式挂载到 window

@@ -1,5 +1,6 @@
 # tests/test_yuketang_manager.py — YukeJobManager 单元测试（FakeCore 注入，无网络）
 import time
+from threading import Event
 
 import pytest
 
@@ -70,6 +71,25 @@ def test_initial_snapshot_is_idle_shell():
     assert snap["stats"]["total"] == 0
 
 
+def test_absolute_pct_can_correct_stale_progress():
+    """平台回读值必须能压低旧百分比，否则续跑会一直挂着失效数字。"""
+    def hook(params, tasks, emit_task, emit_log, stop_event):
+        tid = tasks[0]["id"]
+        emit_task(tid, status="running")
+        emit_task(tid, pct=75)                       # 上一轮遗留的本地估算
+        emit_task(tid, pct=0, absolute=True)         # 平台回读：实际 0%
+        emit_task(tid, pct=12)                       # 本地估算继续单调
+        emit_task(tid, pct=6, absolute=True)         # 平台回读：实际 6%
+        emit_task(tid, status="completed")
+
+    mgr = make_mgr(analyze_tasks=TASKS_20[:1], execute_hook=hook)
+    mgr.analyze(AUTH_OK)
+    wait_state(mgr, ("ready",))
+    mgr.start()
+    snap = wait_state(mgr, ("finished",))
+    assert snap["tasks"][0]["pct"] == 6
+
+
 def test_idle_rejects_start_stop():
     mgr = make_mgr(analyze_tasks=[])
     with pytest.raises(YukeStateError):
@@ -90,6 +110,38 @@ def test_analyze_immediately_analyzing_then_ready():
     assert [t["id"] for t in snap["tasks"]] == [t["id"] for t in TASKS_20]
     assert all(t["status"] == "pending" for t in snap["tasks"])
     assert any(e["event"] == "discover" for e in snap["logs"])
+    assert mgr.snapshot(summary_only=True) == {
+        key: snap[key] for key in ("ok", "state", "stop_requested", "discovered", "stats")
+    }
+
+
+def test_discovery_count_is_live_and_independent_of_log_limit():
+    discovered = Event()
+    release = Event()
+    tasks = [{"id": str(i), "kind": "video", "name": f"Task {i}", "chapter": "Test"} for i in range(205)]
+
+    class DiscoveryCore:
+        def analyze(self, _params, emit_log):
+            emit_log("info", "discover", "Reading chapter")
+            for task in tasks:
+                emit_log("info", "discover", task["name"], task_id=task["id"])
+            emit_log("info", "discover", tasks[-1]["name"], task_id=tasks[-1]["id"])
+            discovered.set()
+            assert release.wait(3)
+            return tasks
+
+    mgr = YukeJobManager(core_factory=DiscoveryCore)
+    mgr.analyze(AUTH_OK)
+    try:
+        assert discovered.wait(3)
+        snap = mgr.snapshot()
+        assert snap["state"] == "analyzing"
+        assert snap["tasks"] == []
+        assert snap["discovered"] == 205
+        assert len(snap["logs"]) == 200
+    finally:
+        release.set()
+    assert wait_state(mgr, ("ready",))["discovered"] == 205
 
 
 def test_analyze_param_error_marks_job_error():
@@ -169,6 +221,53 @@ def test_stop_only_from_running_and_async_semantics():
     release.set()
     snap = wait_state(mgr, ("stopped",))
     assert snap["summary"]["stopped"] == 20
+
+
+def test_stopped_job_resumes_only_unfinished_tasks_and_keeps_progress():
+    first_started = __import__("threading").Event()
+    calls = []
+
+    def hook(params, tasks, emit_task, emit_log, stop_event):
+        calls.append([t["id"] for t in tasks])
+        if len(calls) == 1:
+            emit_task(tasks[0]["id"], status="completed", pct=100)
+            emit_task(tasks[1]["id"], status="running", pct=42)
+            first_started.set()
+            assert stop_event.wait(3.0)
+            emit_task(tasks[1]["id"], status="stopped")
+            return
+        for task in tasks:
+            emit_task(task["id"], status="running")
+            emit_task(task["id"], status="completed", pct=100)
+
+    core = FakeCore(
+        execute_summary={"total": 20, "completed": 0, "skipped": 0,
+                         "failed": 0, "stopped": 20},
+        execute_hook=hook)
+    mgr = YukeJobManager(core_factory=lambda: core)
+    mgr.analyze(dict(AUTH_OK))
+    wait_state(mgr, ("ready",))
+    assert mgr.start()["resumed"] is False
+    assert first_started.wait(3.0)
+    mgr.stop()
+
+    paused = wait_state(mgr, ("stopped",))
+    by_id = {task["id"]: task for task in paused["tasks"]}
+    assert by_id[TASKS_20[0]["id"]]["status"] == "completed"
+    assert by_id[TASKS_20[1]["id"]]["status"] == "stopped"
+    assert by_id[TASKS_20[1]["id"]]["pct"] == 42
+
+    response = mgr.start()
+    assert response == {"ok": True, "state": "running", "resumed": True}
+    finished = wait_state(mgr, ("finished",))
+    assert TASKS_20[0]["id"] not in calls[1]
+    assert TASKS_20[1]["id"] in calls[1]
+    assert finished["stats"]["done"] == len(TASKS_20)
+    assert finished["summary"] == {
+        "total": len(TASKS_20), "completed": len(TASKS_20),
+        "skipped": 0, "failed": 0, "stopped": 0,
+    }
+    assert any(event["event"] == "resume" for event in finished["logs"])
 
 
 def wait_running(mgr, timeout=5.0):

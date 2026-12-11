@@ -1,4 +1,4 @@
-// yuketang.js — 雨课堂控制台前端（原生 JS，1s 轮询，状态全部来自结构化 JSON）
+// yuketang.js — 雨课堂控制台前端，按阶段刷新服务端状态。
 'use strict';
 
 const $ = (id) => document.getElementById(id);
@@ -33,7 +33,17 @@ const PLATFORM_GUIDES = {
 let pollTimer = null;
 let failCount = 0;
 let stopRequested = false;   // 前端本地标记：STOP 已受理，等待 state=stopped
-let lastTasksKey = '';       // Timeline 渲染缓存
+let courseConsoleActive = false;
+let courseConsoleInitialized = false;
+let timelineTasks = [];
+let timelineRows = [];
+let timelineFrame = 0;
+let lastTimelineFocusKey = '';
+let lastRenderedState = null;
+let lastSnapshot = null;
+let pendingCommand = null;
+let statusRequestId = 0;
+let activeYukeAnimations = [];
 
 // ---------------- API ----------------
 
@@ -109,59 +119,97 @@ function updatePlatformGuide() {
     if (cookie) cookie.innerHTML = guide.cookie;
     if (tip) tip.textContent = guide.tip;
     const badge = $('mockBadge');
-    if (badge) badge.textContent = `${guide.label} · ${host}`;
+    if (badge) badge.textContent = guide.label;
 }
 
 // ---------------- 动作 ----------------
 
 async function doAnalyze() {
-    $('cfgError').textContent = '';
+    const button = $('btnAnalyze');
+    if (button.disabled) return;
+    flashCfg('');
     const params = collectParams();
     saveRunParams();
-    $('btnAnalyze').disabled = true;
+    button.disabled = true;
+    button.textContent = '正在连接…';
     try {
         const { status, data } = await api('/api/yuketang/analyze', params);
-        if (status === 202) {
-            stopRequested = false;
-            startPolling();
-            renderNow();
-        } else {
-            $('cfgError').textContent = data.error || `请求失败 (${status})`;
-        }
-    } catch (e) {
-        $('cfgError').textContent = '网络错误：' + e.message;
-    } finally {
-        $('btnAnalyze').disabled = false;
-    }
-}
-
-async function doStart() {
-    const { status, data } = await api('/api/yuketang/start', {});
-    if (status !== 202) flashCfg(data.error);
-}
-
-async function doStop() {
-    const btn = $('btnStop');
-    if (btn) { btn.disabled = true; btn.textContent = '正在停止…'; }
-    const { data } = await api('/api/yuketang/stop', {});
-    if (data && data.stop_requested) stopRequested = true;
-}
-
-async function doReset() {
-    const { status } = await api('/api/yuketang/reset', {});
-    if (status === 200) {
+        if (status !== 202) throw new Error(data.error || '无法开始分析');
         stopRequested = false;
-        lastTasksKey = '';            // 清空时间线缓存，下一门课从头渲染
-        renderLogs._k = '';
-        $('timeline').innerHTML = '';
-        $('curBody').innerHTML = emptyConsoleState('暂无执行中的任务', '分析课程后将在这里显示当前进度');
-        $('workersBox').innerHTML = emptyConsoleState('暂无执行线程', '任务启动后将显示线程状态');
-        $('terminalBanner').hidden = true;
-        renderNow();
+        await renderNow();
+        stopPolling();
+        startPolling();
+    } catch (error) {
+        flashCfg(error.message);
+    } finally {
+        button.disabled = false;
+        button.textContent = '分析课程';
     }
 }
 
-function flashCfg(msg) { const el = $('cfgError'); if (el) el.textContent = msg || ''; }
+function playCourseStart(button) {
+    const panel = document.querySelector('.yk-exec');
+    if (!button || !panel || yukePrefersReducedMotion()) return;
+    const bounds = panel.getBoundingClientRect();
+    const from = button.getBoundingClientRect();
+    panel.style.setProperty('--run-origin-x', (from.left + from.width / 2 - bounds.left) + 'px');
+    panel.style.setProperty('--run-origin-y', (from.top + from.height / 2 - bounds.top) + 'px');
+    panel.classList.add('yk-run-activating');
+    const finish = event => {
+        if (event.animationName !== 'ykMotionPanelReveal') return;
+        panel.classList.remove('yk-run-activating');
+        panel.removeEventListener('animationend', finish);
+        panel.removeEventListener('animationcancel', finish);
+    };
+    panel.addEventListener('animationend', finish);
+    panel.addEventListener('animationcancel', finish);
+}
+
+async function runCourseCommand(command) {
+    if (pendingCommand || !lastSnapshot) return;
+    const state = lastSnapshot.state;
+    if (command === 'reset' && state === 'idle') {
+        $('f_platform_host').focus();
+        return;
+    }
+
+    pendingCommand = command;
+    flashExec('');
+    if (command === 'start') playCourseStart(document.querySelector('.yk-btn-start'));
+    renderActions(lastSnapshot);
+    try {
+        const { status, data } = await api('/api/yuketang/' + command, {});
+        if (status !== (command === 'reset' ? 200 : 202)) throw new Error(data.error || '操作未完成');
+        if (command === 'stop') stopRequested = Boolean(data.stop_requested);
+        if (command === 'reset') {
+            stopRequested = false;
+            timelineTasks = [];
+            timelineRows = [];
+            lastTimelineFocusKey = '';
+            renderLogs._k = '';
+            $('timeline').innerHTML = '';
+        }
+        await renderNow();
+    } catch (error) {
+        flashExec(error.message);
+        if (command === 'start') document.querySelector('.yk-exec')?.classList.remove('yk-run-activating');
+    } finally {
+        pendingCommand = null;
+        renderActions(lastSnapshot);
+    }
+}
+
+function doStart() { return runCourseCommand('start'); }
+function doStop() { return runCourseCommand('stop'); }
+function doReset() { return runCourseCommand('reset'); }
+
+function flashCfg(msg) { $('cfgError').textContent = msg || ''; }
+
+function flashExec(msg) {
+    const node = $('execError');
+    node.textContent = msg || '';
+    node.hidden = !msg;
+}
 
 function emptyConsoleState(title, hint) {
     return `<div class="yk-empty-state">
@@ -176,7 +224,7 @@ function emptyConsoleState(title, hint) {
 // ---------------- 轮询 ----------------
 
 function startPolling() {
-    if (pollTimer) return;
+    if (!courseConsoleActive || document.hidden || pollTimer) return;
     poll();
 }
 function stopPolling() {
@@ -186,237 +234,397 @@ function stopPolling() {
     }
 }
 function poll() {
-    pollTimer = setTimeout(async () => {
-        try {
-            const snap = await fetch('/api/yuketang/status').then(r => r.json());
-            failCount = 0;
-            $('mockBadge').classList.remove('offline');
-            render(snap);
-        } catch (e) {
-            if (++failCount >= 3) $('mockBadge').classList.add('offline');
+    const timeout = setTimeout(async () => {
+        await renderNow();
+        if (pollTimer === timeout) {
+            pollTimer = null;
+            startPolling();
         }
-        poll();
-    }, 1000);
+    }, lastRenderedState === 'analyzing' ? 250 : 1000);
+    pollTimer = timeout;
 }
 
 async function renderNow() {
-    try { render(await fetch('/api/yuketang/status').then(r => r.json())); } catch (e) { /* 忽略 */ }
+    if (!courseConsoleActive || document.hidden) return;
+    const request = ++statusRequestId;
+    try {
+        const response = await fetch('/api/yuketang/status');
+        if (!response.ok) throw new Error('状态读取失败');
+        const snap = await response.json();
+        if (request !== statusRequestId || !courseConsoleActive || document.hidden) return;
+        failCount = 0;
+        $('mockBadge').classList.remove('offline');
+        render(snap);
+    } catch (error) {
+        if (request === statusRequestId && courseConsoleActive && !document.hidden && ++failCount >= 3) {
+            $('mockBadge').classList.add('offline');
+        }
+    }
 }
 
 // ---------------- 渲染 ----------------
 
-const STATE_LABEL = { idle: '空闲', analyzing: '分析中', ready: '待启动', running: '执行中', finished: '已完成', stopped: '已停止', error: '错误' };
+const STATE_LABEL = { idle: '待配置', analyzing: '分析中', ready: '待启动', running: '执行中', finished: '已完成', stopped: '已暂停', error: '执行异常' };
 
-function setView(state) {
-    // 视图切换时，日志终端窗与其他内容一起渐隐渐现（保持整页动效一致）
-    if (document.body.dataset.view !== state) {
-        document.body.dataset.view = state;
-        const foot = document.querySelector('.yk-logs');
-        if (foot) {
-            foot.classList.remove('yk-fade');
-            void foot.offsetWidth;            // 强制回流以重启动画
-            foot.classList.add('yk-fade');
+function yukePrefersReducedMotion() {
+    return typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function registerYukeAnimation(animation, cleanup) {
+    if (!animation) return;
+    activeYukeAnimations.push(animation);
+    animation.finished.catch(function () {}).finally(function () {
+        if (typeof cleanup === 'function') cleanup();
+        if (activeYukeAnimations.includes(animation)) {
+            try { animation.cancel(); } catch (e) {}
+            activeYukeAnimations = activeYukeAnimations.filter(entry => entry !== animation);
         }
+    });
+}
+
+function captureYukeTerminalOrigin() {
+    const panel = document.querySelector('.yk-exec');
+    const source = $('runProgressBar');
+    if (!panel || !source) return null;
+    const panelRect = panel.getBoundingClientRect();
+    const sourceRect = source.getBoundingClientRect();
+    return {
+        x: sourceRect.right - panelRect.left,
+        y: sourceRect.top + sourceRect.height / 2 - panelRect.top
+    };
+}
+
+function animateYukeTerminalTransition(state, origin) {
+    const panel = document.querySelector('.yk-exec');
+    const icon = $('terminalBanner').querySelector('.terminal-icon');
+    if (!panel || !icon || !origin || panel.getClientRects().length === 0 || yukePrefersReducedMotion()) return;
+
+    const bounds = panel.getBoundingClientRect();
+    const destination = icon.getBoundingClientRect();
+    const dx = destination.left + destination.width / 2 - bounds.left - origin.x;
+    const dy = destination.top + destination.height / 2 - bounds.top - origin.y;
+    const signal = document.createElement('span');
+    signal.className = 'yk-settle-signal';
+    signal.style.left = origin.x + 'px';
+    signal.style.top = origin.y + 'px';
+    signal.style.color = state === 'finished' ? 'var(--success)' : state === 'stopped' ? 'var(--warning)' : 'var(--danger)';
+    panel.appendChild(signal);
+
+    registerYukeAnimation(signal.animate([
+        { opacity: 0.85, transform: 'translate(-50%, -50%) scale(1)' },
+        { opacity: 0.85, transform: `translate(calc(-50% + ${dx * 0.84}px), calc(-50% + ${dy * 0.84}px)) scale(0.86)`, offset: 0.66 },
+        { opacity: 0, transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(0.48)` },
+    ], { duration: 490, easing: 'cubic-bezier(0.2, 0.72, 0.32, 1)' }), () => signal.remove());
+
+    registerYukeAnimation(icon.animate([
+        { transform: 'scale(1)' },
+        { transform: 'scale(1.12)' },
+        { transform: 'scale(1)' },
+    ], { duration: 150, delay: 350, easing: 'ease-out' }));
+}
+
+function updateCourseText(node, value) {
+    const text = String(value);
+    if (node && node.textContent !== text) node.textContent = text;
+}
+
+function renderDiscovery(snap) {
+    const events = (snap.logs || []).filter(entry => entry.event === 'discover' && entry.task_id != null).slice(-3);
+    const discovered = Number(snap.discovered) || 0;
+    updateCourseText($('discovered'), discovered);
+    updateCourseText($('scanPhase'), discovered ? '正在把已发现的内容加入任务队列' : '正在读取课程章节');
+    const recent = $('scanRecent');
+    recent.hidden = events.length === 0;
+    const markup = events.map(entry => `<li>${esc(entry.msg)}</li>`).join('');
+    if (recent.dataset.markup !== markup) {
+        recent.innerHTML = markup;
+        recent.dataset.markup = markup;
     }
 }
 
 function render(snap) {
-    setView(snap.state);
-    $('stateText').textContent = STATE_LABEL[snap.state] || snap.state.toUpperCase();
-    $('stateBadge').className = 'state-badge ' + snap.state;
-    const host = (snap.params_masked || {}).platform_host;
-    if (host) {
-        $('mockBadge').textContent = (host === 'njauyjs.yuketang.cn' ? '南京农业大学雨课堂' : '长江雨课堂') + ' · ' + host;
-    }
-
-    // HUD 计数（数值变化时触发跳变微交互）
-    const s = snap.stats || {};
-    for (const [id, v] of [['stTotal', s.total], ['stDone', s.done], ['stActive', s.active],
-                           ['stQueued', s.queued], ['stFailed', s.failed]]) {
-        const el = $(id);
-        const nv = String(v || 0);
-        if (el.textContent !== nv) {
-            el.textContent = nv;
-            el.classList.remove('num-bump');
-            void el.offsetWidth;          // 强制回流以重启动画
-            el.classList.add('num-bump');
+    const previousState = lastRenderedState;
+    const stateChanged = previousState !== snap.state;
+    const terminalTransition = previousState === 'running' && ['finished', 'stopped', 'error'].includes(snap.state);
+    const terminalOrigin = terminalTransition ? captureYukeTerminalOrigin() : null;
+    if (stateChanged) {
+        activeYukeAnimations.forEach(animation => animation.cancel());
+        activeYukeAnimations = [];
+        if (terminalTransition || snap.state === 'idle') {
+            document.querySelector('.yk-exec')?.classList.remove('yk-run-activating');
         }
     }
 
-    // 视图面板
+    stopRequested = snap.state === 'running' && (Boolean(snap.stop_requested) || stopRequested);
+    const label = stopRequested ? '正在暂停' : (STATE_LABEL[snap.state] || snap.state);
+    lastSnapshot = snap;
+    lastRenderedState = snap.state;
+    document.body.dataset.view = snap.state;
+    document.body.dataset.yukeState = snap.state;
+    document.documentElement.dataset.yukeState = snap.state;
+    updateCourseText($('stateText'), label);
+    $('stateBadge').className = 'state-badge ' + snap.state;
+    const host = snap.params_masked?.platform_host;
+    if (host && PLATFORM_GUIDES[host]) updateCourseText($('mockBadge'), PLATFORM_GUIDES[host].label);
+
+    const total = Number(snap.stats?.total) || 0;
+    const done = ['done', 'skipped', 'failed'].reduce((count, key) => count + (Number(snap.stats?.[key]) || 0), 0);
+    const progress = total ? Math.min(100, done / total * 100) : 0;
+    updateCourseText($('runProgressDone'), done);
+    updateCourseText($('runProgressTotal'), total);
+    $('runProgressBar').style.width = progress + '%';
+    // “已处理”混算完成/跳过/失败，必须分项展示，否则失败也会被读成完成。
+    const failed = Number(snap.stats?.failed) || 0;
+    const breakdownBox = $('runProgressBreakdown');
+    if (breakdownBox) {
+        const breakdown = [
+            ['完成', Number(snap.stats?.done) || 0, ''],
+            ['跳过', Number(snap.stats?.skipped) || 0, ''],
+            ['失败', failed, failed ? 'is-failed' : ''],
+        ].filter(([, count]) => count > 0)
+            .map(([name, count, cls]) => `<span class="${cls}">${name} ${count}</span>`);
+        setCourseMarkup(breakdownBox, breakdown.join(''));
+        breakdownBox.hidden = breakdown.length === 0;
+    }
+    updateCourseText($('runPanelState'), label);
+    $('runPanelState').className = 'yk-run-state ' + snap.state;
+    updateCourseText($('timelineCount'), total + ' 项');
+
     $('configPanel').hidden = snap.state !== 'idle';
     $('scanPanel').hidden = snap.state !== 'analyzing';
-    $('consolePanel').hidden = !(snap.state in { ready: 1, running: 1, finished: 1, stopped: 1, error: 1 });
-    if (snap.state === 'analyzing') {
-        $('discovered').textContent = (snap.tasks || []).length;
-        $('scanPhase').textContent = (snap.tasks || []).length
-            ? '正在发现任务…' : '正在获取课程数据…';
-    }
+    $('consolePanel').hidden = !['ready', 'running', 'finished', 'stopped', 'error'].includes(snap.state);
+    if (snap.state === 'analyzing') renderDiscovery(snap);
 
-    if ($('consolePanel').hidden === false) {
-        renderTimeline(snap.tasks || []);
+    if (!$('consolePanel').hidden) {
+        renderTimeline(snap.tasks || [], stateChanged);
         renderExec(snap);
         renderActions(snap);
         renderTerminal(snap);
     }
-
-    // 日志：计数徽标 + 终端小窗（最近 6 条，最新最深、越旧越淡）
     renderLogs((snap.logs || []).slice(-200));
 
-    // STOPPING 恢复：state 离开 running 后重置本地停止标记
-    if (snap.state !== 'running') stopRequested = false;
+    if (terminalTransition) requestAnimationFrame(() => {
+        if (lastRenderedState === snap.state) animateYukeTerminalTransition(snap.state, terminalOrigin);
+    });
 }
 
-function renderTimeline(tasks) {
-    const key = tasks.map(t => t.id + t.status + t.pct).join('|');
-    if (key === lastTasksKey) return;
-    lastTasksKey = key;
-    // 氛围锚点：优先运行中节点，否则最后一个已完成节点
-    let anchor = tasks.findIndex(t => t.status === 'running');
-    if (anchor < 0) {
-        for (let i = tasks.length - 1; i >= 0; i--) {
-            if (tasks[i].status === 'completed') { anchor = i; break; }
+function renderTimeline(tasks, stateChanged) {
+    const sameStructure = tasks.length === timelineTasks.length && tasks.every((task, i) => {
+        const previous = timelineTasks[i];
+        return task.id === previous.id && task.name === previous.name && task.kind === previous.kind && task.chapter === previous.chapter;
+    });
+    let changed = stateChanged;
+    if (sameStructure) {
+        tasks.forEach((task, i) => {
+            const previous = timelineTasks[i];
+            if (task.status !== previous.status) {
+                timelineRows[i].className = 'tl-node ' + task.status;
+                changed = true;
+            }
+            if (task.pct !== previous.pct) {
+                timelineRows[i].lastElementChild.textContent = task.pct + '%';
+                changed = true;
+            }
+        });
+    } else {
+        let chapter = '';
+        const rows = [];
+        if (tasks.length) rows.push('<li class="timeline-energy" aria-hidden="true"><i></i></li>');
+        tasks.forEach((task, i) => {
+            if (task.chapter !== chapter) {
+                chapter = task.chapter;
+                rows.push(`<li class="tl-section"><span>${esc(chapter || '未分章')}</span></li>`);
+            }
+            const kind = task.kind === 'video' ? 'Video' : (task.kind === 'richtext' ? 'Text' : esc(task.kind || 'Task'));
+            rows.push(`<li class="tl-node ${esc(task.status)}" data-task-index="${i}">
+                <span class="dot"></span>
+                <span class="tl-kind">${kind} ${String(i + 1).padStart(2, '0')}</span>
+                <span class="tl-name">${esc(task.name)}</span>
+                <span class="tl-pct">${esc(task.pct)}%</span>
+            </li>`);
+        });
+        const timeline = $('timeline');
+        timeline.innerHTML = rows.join('');
+        timelineRows = timeline.querySelectorAll('.tl-node');
+        changed = true;
+    }
+    timelineTasks = tasks;
+    if (changed) scheduleTimelineEnergy();
+}
+
+function scheduleTimelineEnergy() {
+    if (!courseConsoleActive || document.hidden || timelineFrame || !timelineRows.length) return;
+    timelineFrame = window.requestAnimationFrame(() => {
+        timelineFrame = 0;
+        if (courseConsoleActive && !document.hidden && !$('consolePanel').hidden) syncTimelineEnergy(timelineTasks);
+    });
+}
+
+function syncTimelineEnergy(tasks) {
+    const timeline = $('timeline');
+    const energy = timeline.querySelector('.timeline-energy');
+    if (!energy || !timelineRows.length) return;
+
+    const terminalStates = new Set(['completed', 'skipped', 'failed']);
+    let activeIndex = tasks.findIndex(task => task.status === 'running');
+    if (activeIndex < 0) activeIndex = tasks.findIndex(task => task.status === 'stopped');
+    if (activeIndex < 0) activeIndex = tasks.findIndex(task => task.status === 'pending');
+
+    let targetIndex = activeIndex;
+    let fraction = 0;
+    if (activeIndex >= 0) {
+        fraction = Math.max(0, Math.min(1, (Number(tasks[activeIndex].pct) || 0) / 100));
+    } else {
+        targetIndex = tasks.length - 1;
+        fraction = 1;
+    }
+
+    if (activeIndex >= 0 && tasks[activeIndex].status === 'pending') {
+        const lastTerminal = tasks.reduce((last, task, index) => terminalStates.has(task.status) ? index : last, -1);
+        if (lastTerminal >= 0) {
+            targetIndex = lastTerminal;
+            fraction = 1;
         }
     }
-    $('timeline').innerHTML = tasks.map((t, i) => {
-        const dist = anchor < 0 ? 0 : Math.abs(i - anchor);
-        const fade = Math.max(0.38, 1 - dist * 0.10).toFixed(2);   // 越远越淡
-        return `<li class="tl-node ${t.status}" style="--fade:${fade}">
-            <span class="dot"></span>
-            <span class="tl-name">${esc(t.name)}</span>
-            <span class="tl-chapter">${esc(t.chapter)}</span>
-            <span class="tl-pct">${t.pct}%</span>
-         </li>`;
-    }).join('');
+
+    const target = timelineRows[Math.max(0, targetIndex)];
+    const startY = target.offsetTop + 6;
+    const endY = target.offsetTop + Math.max(6, target.offsetHeight - 6);
+    const headY = startY + (endY - startY) * fraction;
+    energy.style.height = `${Math.max(0, Math.round(headY - 8))}px`;
+    energy.classList.toggle('is-moving', document.body.dataset.view === 'running');
+
+    const focusTask = activeIndex >= 0 ? tasks[activeIndex] : null;
+    const focusKey = focusTask ? String(focusTask.id) : '';
+    if (focusKey && focusKey !== lastTimelineFocusKey && document.body.dataset.view === 'running') {
+        lastTimelineFocusKey = focusKey;
+        const visibleTop = timeline.scrollTop + 24;
+        const visibleBottom = timeline.scrollTop + timeline.clientHeight - 24;
+        if (target.offsetTop < visibleTop || target.offsetTop + target.offsetHeight > visibleBottom) {
+            timeline.scrollTo({
+                top: Math.max(0, target.offsetTop - timeline.clientHeight * 0.38),
+                behavior: yukePrefersReducedMotion() ? 'auto' : 'smooth'
+            });
+        }
+    }
+}
+
+function setCourseMarkup(node, markup) {
+    if (node._courseMarkup === markup) return;
+    node._courseMarkup = markup;
+    node.innerHTML = markup;
 }
 
 function renderExec(snap) {
+    const ready = snap.state === 'ready';
+    const running = snap.state === 'running';
+    $('execCurrent').hidden = !ready && !running;
+    $('execWorkers').hidden = !running;
+    if (!ready && !running) return;
+
+    updateCourseText($('currentTaskTitle'), ready ? '分析结果' : '当前任务');
     const cur = pickCurrent(snap);
-    if (cur) {
-        $('curBody').innerHTML =
-            `<div class="yk-task-card">
+    if (running && cur) {
+        setCourseMarkup($('curBody'), `
+            <div class="yk-task-card">
                 <div class="yk-task-meta">
                     <span class="cur-chapter">${esc(cur.chapter)}</span>
-                    <span class="cur-kind">${esc(cur.kind)}</span>
+                    <span class="cur-kind">${cur.kind === 'video' ? '视频' : cur.kind === 'richtext' ? '图文' : esc(cur.kind)}</span>
                 </div>
                 <div class="yk-task-head">
                     <strong class="cur-name">${esc(cur.name)}</strong>
-                    <span class="yk-task-live"><i class="heart" title="心跳"></i>进行中</span>
+                    <span class="yk-task-live">${stopRequested ? '正在暂停' : '进行中'}</span>
                 </div>
                 <div class="yk-task-progress">
                     <div class="cur-bar"><i style="width:${cur.pct}%"></i></div>
                     <span class="cur-pct">${cur.pct}%</span>
                 </div>
-             </div>`;
-    } else if (snap.state === 'ready') {
+             </div>`);
+    } else if (ready) {
         const tasks = snap.tasks || [];
-        const vCount = tasks.filter(t => t.kind === 'video').length;
-        const rCount = tasks.filter(t => t.kind === 'richtext').length;
-        const p = snap.params_masked || {};
-        const spd = p.video_speed || '1.5';
-        const wkr = p.max_workers || '3';
-        $('curBody').innerHTML = `
-            <div class="yk-ready-card">
-                <div class="yk-ready-badge">
-                    <span class="pulse-dot"></span>
-                    <span>任务就绪待命 · READY</span>
-                </div>
-                <h4 class="yk-ready-title">共解析到 <b>${tasks.length}</b> 个章节课件任务</h4>
-                <div class="yk-ready-grid">
-                    <div class="yk-ready-stat">
-                        <span class="num">${vCount}</span>
-                        <span class="lbl">视频课件</span>
-                    </div>
-                    <div class="yk-ready-stat">
-                        <span class="num">${rCount}</span>
-                        <span class="lbl">图文课件</span>
-                    </div>
-                    <div class="yk-ready-stat">
-                        <span class="num">${spd}x</span>
-                        <span class="lbl">播放倍速</span>
-                    </div>
-                    <div class="yk-ready-stat">
-                        <span class="num">${wkr}</span>
-                        <span class="lbl">并发线程</span>
-                    </div>
-                </div>
-                <div class="yk-ready-prompt">
-                    <span class="prompt-icon">💡</span>
-                    <span>课件已在左侧时间线排队就绪，点击下方<b>【▶ 开始执行】</b>启动全自动挂机学习。</span>
-                </div>
-            </div>`;
+        const videos = tasks.filter(task => task.kind === 'video').length;
+        const texts = tasks.filter(task => task.kind === 'richtext').length;
+        setCourseMarkup($('curBody'), tasks.length
+            ? `<div class="yk-ready-overview">
+                    <div class="yk-ready-copy"><strong>${tasks.length} 项可以开始执行</strong></div>
+                    <div class="yk-ready-facts"><span><b>${videos}</b> 视频</span><i></i><span><b>${texts}</b> 图文</span></div>
+               </div>`
+            : emptyConsoleState('未发现可执行任务', '请核对课程参数后重新分析。'));
     } else {
-        $('curBody').innerHTML = emptyConsoleState('暂无执行中的任务', '分析课程后将在这里显示当前进度');
+        setCourseMarkup($('curBody'), emptyConsoleState(
+            stopRequested ? '正在保存当前进度' : '正在准备任务',
+            stopRequested ? '保存后可以继续执行。' : '任务开始后将在这里显示进度。'));
     }
 
-    const ws = snap.workers || [];
-    if (ws.length) {
-        $('workersBox').innerHTML = ws.map(w =>
-            `<div class="worker-row">
+    if (running) {
+        const workers = snap.workers || [];
+        setCourseMarkup($('workersBox'), workers.length ? workers.map(worker => `
+            <div class="worker-row">
                 <div class="worker-row-head">
                     <span class="worker-dot" aria-hidden="true"></span>
-                    <span class="worker-name">${esc(w.name)}</span>
-                    <span class="w-pct">${w.pct}%</span>
+                    <span class="worker-name">${esc(worker.name)}</span>
+                    <span class="w-pct">${worker.pct}%</span>
                 </div>
-                <div class="w-bar"><i style="width:${w.pct}%"></i></div>
-             </div>`).join('');
-    } else if (snap.state === 'ready') {
-        const p = snap.params_masked || {};
-        const wkr = p.max_workers || '3';
-        $('workersBox').innerHTML = `
-            <div class="yk-ready-workers">
-                <div class="worker-status-line">
-                    <span class="worker-status-tag">待启动</span>
-                    <span>后台线程池已待命（最大并发: ${wkr} 条 Worker）</span>
-                </div>
-                <p class="worker-status-desc">点击「开始执行」后，工作线程将并行处理视频播放与心跳交互，并在此实时刷新各任务进度。</p>
-            </div>`;
-    } else {
-        $('workersBox').innerHTML = emptyConsoleState('暂无执行线程', '任务启动后将显示线程状态');
+                <div class="w-bar"><i style="width:${worker.pct}%"></i></div>
+            </div>`).join('') : emptyConsoleState('等待分配任务', ''));
     }
 }
 
 function pickCurrent(snap) {
     if (snap.current) {
-        const t = (snap.tasks || []).find(x => x.id === snap.current.id);
-        return t ? { ...t } : null;
+        return (snap.tasks || []).find(task => task.id === snap.current.id) || null;
     }
-    const running = (snap.tasks || []).filter(t => t.status === 'running');
+    const running = (snap.tasks || []).filter(task => task.status === 'running');
     return running.length ? running.reduce((a, b) => (b.pct >= a.pct ? b : a)) : null;
 }
 
 function renderActions(snap) {
     const box = $('execActions');
-    let html = '';
+    const busy = pendingCommand ? ' disabled' : '';
+    const reset = (label, style = 'btn-outline') =>
+        `<button type="button" class="btn ${style}" onclick="doReset()"${busy}>${label}</button>`;
+    const start = (label) =>
+        `<button type="button" class="btn btn-primary yk-btn-start" onclick="doStart()"${busy}>${label}</button>`;
+    let markup = '';
+
     if (snap.state === 'ready') {
-        html += '<button class="btn btn-primary yk-btn-start" onclick="doStart()">▶ 开始执行自动学习</button>'
-              + '<button class="btn btn-outline" onclick="doReset()">← 返回配置（换课 / 改参数）</button>';
+        markup = reset('修改配置');
+        if (snap.stats?.queued > 0) markup += start(pendingCommand === 'start' ? '正在启动…' : '开始执行');
+    } else if (snap.state === 'running') {
+        markup = stopRequested || pendingCommand === 'stop'
+            ? '<button type="button" class="btn btn-outline" disabled>正在暂停…</button>'
+            : '<button type="button" class="btn btn-outline" id="btnStop" onclick="doStop()">暂停执行</button>';
+    } else if (snap.state === 'stopped') {
+        markup = reset('重新配置');
+        if ((snap.stats?.queued || 0) + (snap.stats?.stopped || 0) > 0) {
+            markup += start(pendingCommand === 'start' ? '正在继续…' : '继续执行');
+        }
+    } else if (snap.state === 'finished') {
+        markup = reset('配置下一门课', 'btn-primary');
+    } else if (snap.state === 'error') {
+        markup = reset('返回配置', 'btn-primary');
     }
-    if (snap.state === 'running') {
-        html += stopRequested
-            ? '<button class="btn stop" disabled>⏹ 正在停止…</button>'
-            : '<button class="btn stop" id="btnStop" onclick="doStop()">⏹ 停止执行</button>';
-    }
-    if (['finished', 'stopped', 'error'].includes(snap.state))
-        html += '<button class="btn btn-outline" onclick="doReset()">↺ 重新配置（换下一门课）</button>';
-    if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
+    setCourseMarkup(box, markup);
 }
 
 function renderTerminal(snap) {
-    const el = $('terminalBanner');
-    if (!['finished', 'stopped', 'error'].includes(snap.state)) { el.hidden = true; return; }
-    el.hidden = false;
-    const st = snap.summary;
-    if (snap.state === 'finished') {
-        el.className = 'terminal-banner ok';
-        el.innerHTML = `<span class="terminal-icon" aria-hidden="true">✓</span><div><strong>执行完成</strong><small>共 ${st.total} 个任务，完成 ${st.completed}，跳过 ${st.skipped}，失败 ${st.failed}。可重新配置后开始下一门课。</small></div>`;
-    } else if (snap.state === 'stopped') {
-        el.className = 'terminal-banner warn';
-        el.innerHTML = `<span class="terminal-icon" aria-hidden="true">■</span><div><strong>已停止</strong><small>已停止 ${st.stopped} 个任务；未开始的任务仍保留在队列中。可重新配置参数或切换课程。</small></div>`;
-    } else {
-        el.className = 'terminal-banner bad';
-        el.innerHTML = `<span class="terminal-icon" aria-hidden="true">×</span><div><strong>执行出错</strong><small>${esc(snap.error || '未知错误')}</small></div>`;
-    }
+    const element = $('terminalBanner');
+    const state = snap.state;
+    element.hidden = !['finished', 'stopped', 'error'].includes(state);
+    if (element.hidden) return;
+
+    const summary = snap.summary || {};
+    const remaining = (snap.stats?.queued || 0) + (snap.stats?.stopped || 0);
+    const [tone, icon, title, detail] = state === 'finished' ? [
+        'ok', '✓', '课程任务已结束',
+        `完成 ${summary.completed || 0} 项，跳过 ${summary.skipped || 0} 项，失败 ${summary.failed || 0} 项。`,
+    ] : state === 'stopped' ? [
+        'warn', 'Ⅱ', '执行已暂停',
+        remaining ? `当前进度已保留，还有 ${remaining} 项可继续执行。` : '当前进度已保留，队列中已无待执行任务。',
+    ] : ['bad', '×', '执行出现异常', snap.error || '请检查课程配置。'];
+    element.className = 'terminal-banner ' + tone;
+    setCourseMarkup(element, `<span class="terminal-icon" aria-hidden="true">${icon}</span><div><strong>${title}</strong><small>${esc(detail)}</small></div>`);
 }
 
 function renderLogs(logs) {
@@ -448,6 +656,65 @@ function esc(s) {
         c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+function initMotionDisclosure(details) {
+    if (!details || details.dataset.motionReady === '1') return;
+    const summary = details.querySelector(':scope > summary');
+    if (!summary) return;
+    details.dataset.motionReady = '1';
+    summary.addEventListener('click', event => {
+        if (yukePrefersReducedMotion() || typeof details.animate !== 'function') return;
+        event.preventDefault();
+        const closing = details.open;
+        const startHeight = details.getBoundingClientRect().height || summary.getBoundingClientRect().height;
+        if (!closing) details.open = true;
+        const endHeight = closing ? summary.getBoundingClientRect().height : details.scrollHeight;
+        const content = summary.nextElementSibling;
+
+        if (details._heightMotion) details._heightMotion.cancel();
+        if (details._contentMotion) details._contentMotion.cancel();
+        const token = {};
+        details._motionToken = token;
+        details.classList.add('is-disclosure-animating');
+
+        const heightMotion = details.animate([
+            { height: `${startHeight}px` },
+            { height: `${endHeight}px` }
+        ], {
+            duration: closing ? 190 : 270,
+            easing: closing ? 'cubic-bezier(0.4, 0, 1, 1)' : 'cubic-bezier(0.22, 1, 0.36, 1)',
+            fill: 'both'
+        });
+        details._heightMotion = heightMotion;
+        if (content && typeof content.animate === 'function') {
+            details._contentMotion = content.animate(closing ? [
+                { opacity: 1, transform: 'translateY(0)' },
+                { opacity: 0, transform: 'translateY(-5px)' }
+            ] : [
+                { opacity: 0, transform: 'translateY(-7px)' },
+                { opacity: 1, transform: 'translateY(0)' }
+            ], {
+                duration: closing ? 130 : 220,
+                delay: closing ? 0 : 38,
+                easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+                fill: 'both'
+            });
+        }
+        heightMotion.finished.catch(function () {}).finally(function () {
+            if (details._motionToken !== token) return;
+            if (closing) details.open = false;
+            details.classList.remove('is-disclosure-animating');
+            details._motionToken = null;
+            details._heightMotion = null;
+            details._contentMotion = null;
+            try { heightMotion.cancel(); } catch (e) {}
+        });
+    });
+}
+
+function initYukeDisclosures() {
+    document.querySelectorAll('.run-params, .yk-log-disclosure').forEach(initMotionDisclosure);
+}
+
 // ---------------- 启动 ----------------
 
 function fillDemoParams() {
@@ -465,13 +732,14 @@ function fillDemoParams() {
     flashCfg('已填入演示参数（离线 Mock，不会访问真实网络）');
 }
 
-window.addEventListener('load', () => {
+function initCourseConsole() {
     loadRunParams();
+    initYukeDisclosures();
     const rememberBox = $('f_remember_auth');
     if (rememberBox) rememberBox.addEventListener('change', saveRunParams);
     updatePlatformGuide();
-    renderNow();          // 刷新后按服务端真实状态恢复视图
-    startPolling();
+    window.addEventListener('resize', scheduleTimelineEnergy);
+    document.addEventListener('visibilitychange', syncCoursePolling);
     // ?layoutdebug=1：把关键元素渲染坐标写入标题（布局自检/回归用）
     if (new URLSearchParams(location.search).has('layoutdebug')) {
         setTimeout(() => {
@@ -489,12 +757,31 @@ window.addEventListener('load', () => {
             });
         }, 1500);
     }
-});
+}
+
+function syncCoursePolling() {
+    stopPolling();
+    statusRequestId++;
+    if (!courseConsoleActive || document.hidden) return;
+    renderNow();
+    startPolling();
+    scheduleTimelineEnergy();
+}
+
+function setCourseConsoleActive(active) {
+    if (courseConsoleActive === active) return;
+    courseConsoleActive = active;
+    if (active && !courseConsoleInitialized) {
+        initCourseConsole();
+        courseConsoleInitialized = true;
+    }
+    syncCoursePolling();
+}
+
+if (!$('view-yuketang')) setCourseConsoleActive(true);
 
 // 显式挂载到 window
-window.renderNow = renderNow;
-window.startPolling = startPolling;
-window.stopPolling = stopPolling;
+window.setCourseConsoleActive = setCourseConsoleActive;
 window.fillDemoParams = fillDemoParams;
 window.loadRunParams = loadRunParams;
 window.saveRunParams = saveRunParams;

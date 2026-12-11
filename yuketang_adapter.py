@@ -81,12 +81,17 @@ def _progress_candidates(payload, video_id):
     return [item for item in candidates if isinstance(item, dict)]
 
 
-def normalize_progress(payload, video_id, duration=0):
+def normalize_progress(payload, video_id, duration=0, allow_position_fallback=True):
     """标准化不同进度响应为上游 smart_watch_video 所需的字典。
 
     旧脚本只接受 ``{code: 0, data: {video_id: {rate, last_point}}}``。
     部分站点直接返回进度对象或用 ``progress`` 包装，导致它误判为“无进度”。
     这里只读取明确的进度字段，不推测失败响应。
+
+    ``allow_position_fallback=False`` 时不再用 ``last_point / duration`` 推算
+    覆盖率：播放位置和被计入的观看时长是两个通道（实测某节 ``last_point``
+    已到片尾而 ``watch_length`` 只有 38 秒），拿位置当覆盖率会把 6% 的课
+    判成已看完。凡是“是否已看完 / 是否跳过”的判断都必须用 False。
     """
     if not isinstance(payload, dict):
         return None
@@ -98,17 +103,39 @@ def normalize_progress(payload, video_id, duration=0):
         point = _number(item.get("last_point", item.get("last_position",
                         item.get("lastPosition", item.get("point")))))
         total = _number(duration) or 0
-        if rate is None and point is not None and total > 0:
+        from_position = False
+        if rate is None and point is not None and total > 0 and allow_position_fallback:
             rate = point / total
+            from_position = True
         if rate is None:
             continue
         # 有些接口用 0~100，旧脚本使用 0~1 的比例。
         if rate > 1:
             rate /= 100.0
         rate = max(0.0, min(1.0, rate))
+        completed = item.get("completed")
+        try:
+            completed = bool(int(completed))
+        except (TypeError, ValueError):
+            completed = bool(completed)
+        # 续播锚点：平台给的「第一个未观看点」。last_point 只代表播放头位置，
+        # 可以停在片尾而覆盖率仍然很低，用它当起点会在片尾空转。
+        resume = _number(item.get("first_unwatched_point"))
         return {"rate": rate, "last_point": max(0.0, point or 0.0),
-                "duration": total}
+                "duration": total, "completed": completed,
+                "rate_from_position": from_position, "resume_point": resume}
     return None
+
+
+def is_finished(info, threshold=0.9):
+    """平台是否已确认看完：只认 completed 标记或真实覆盖率。"""
+    if not isinstance(info, dict):
+        return False
+    if info.get("completed"):
+        return True
+    if info.get("rate_from_position"):
+        return False
+    return (info.get("rate") or 0) >= threshold
 
 
 # ---------------- RealYukeCore ----------------
@@ -203,9 +230,10 @@ class RealYukeCore:
         hb.set_video_params = set_video_params
 
         def get_current_progress_info():
+            # 严格模式：进度判断不允许用播放位置推算覆盖率。
             return normalize_progress(
                 hb.get_video_progress(), hb.video_params.get("video_id", ""),
-                hb.video_params.get("duration", 0))
+                hb.video_params.get("duration", 0), allow_position_fallback=False)
 
         hb.get_current_progress_info = get_current_progress_info
 
@@ -251,17 +279,47 @@ class RealYukeCore:
         self._configure_heartbeat(hb, params)
         stop = stop_event
 
+        # 发送结果的分类计数：传输失败 / 业务拒绝 / 200 但无法确认记账。
+        # 这三个此前全部被丢弃，导致“心跳没生效”在界面上完全不可见。
+        stats = {"sent": 0, "transport": 0, "rejected": 0, "unconfirmed": 0,
+                 "confirmed_pct": None}
+
         def patched_send(heart_data_list):
             if stop is not None and stop.is_set():
                 raise StopRequested("收到停止请求")
             resp = type(hb).send_heartbeat(hb, heart_data_list)
+            stats["sent"] += 1
+            code = resp.get("code") if isinstance(resp, dict) else None
+            if resp is None:
+                stats["transport"] += 1
+                if stats["transport"] in (1, 5, 20, 50):
+                    emit_log("warn", "heartbeat_lost",
+                             f"心跳未获得有效响应（累计 {stats['transport']} 次）",
+                             task_id=task_id)
+            elif code is not None and str(code) not in ("0", "200"):
+                stats["rejected"] += 1
+                message = str(resp.get("message") or resp.get("msg") or "").strip()
+                if stats["rejected"] in (1, 5, 20, 50):
+                    emit_log("warn", "heartbeat_rejected",
+                             "服务器拒绝心跳" + (f"：{message[:120]}" if message else ""),
+                             task_id=task_id)
+            elif not resp:
+                stats["unconfirmed"] += 1
+
+            # 本地估算只用于即时反馈；每 6 个心跳回读一次平台真值并覆盖它。
             pct = heartbeat_pct(heart_data_list,
                                 hb.video_params.get("duration", 0))
             if pct is not None:
                 emit_task(task_id, pct=pct)
+            if stats["sent"] % 6 == 0:
+                info = hb.get_current_progress_info()
+                if info and info.get("rate") is not None:
+                    stats["confirmed_pct"] = round(info["rate"] * 100, 1)
+                    emit_task(task_id, pct=stats["confirmed_pct"], absolute=True)
             return resp
 
         hb.send_heartbeat = patched_send           # 实例级覆盖，仅影响该 worker
+        hb.beat_stats = stats
         return hb
 
     # ---- Core 接口：analyze ----
@@ -308,12 +366,16 @@ class RealYukeCore:
         summary = {"total": len(tasks), "completed": 0, "skipped": 0,
                    "failed": 0, "stopped": 0}
 
-        def finish(task, status, detail="", done_pct=False):
+        def finish(task, status, detail="", done_pct=False, absolute_pct=None):
             if stop_event.is_set() and status == "completed":
                 status = "stopped"
             summary[status] += 1
-            emit_task(task["id"], status=status,
-                      pct=100 if done_pct else None, detail=detail)
+            if absolute_pct is not None:
+                emit_task(task["id"], status=status, pct=absolute_pct,
+                          detail=detail, absolute=True)
+            else:
+                emit_task(task["id"], status=status,
+                          pct=100 if done_pct else None, detail=detail)
 
         work = list(tasks)
         if params.get("test_mode"):
@@ -356,19 +418,37 @@ class RealYukeCore:
                 if not hb.auto_configure_from_ids(cid, tid, sign):
                     finish(t, "failed", detail="视频参数自动配置失败")
                     return
-                if params.get("skip_completed"):
-                    info = hb.get_current_progress_info()
-                    if info and info.get("rate", 0) >= 0.9:
-                        finish(t, "skipped", detail="服务器已完成，自动跳过",
-                               done_pct=True)
-                        return
+                # 先回读一次平台真值：续跑时用它纠正本地遗留的旧百分比。
+                before = hb.get_current_progress_info()
+                if before and before.get("rate") is not None:
+                    emit_task(tid, pct=round(before["rate"] * 100, 1), absolute=True)
+                if params.get("skip_completed") and is_finished(before):
+                    emit_log("info", "already_done",
+                             f"平台已完成（{before['rate'] * 100:.1f}%），跳过", task_id=tid)
+                    finish(t, "skipped", detail="平台已完成，自动跳过",
+                           absolute_pct=100)
+                    return
                 emit_log("info", "watch_start",
                          f"开始播放 {t['name']}（倍速 x{speed}）", task_id=tid)
                 ok = hb.smart_watch_video(speed=speed, interval=interval)
+                after = hb.get_current_progress_info()
+                confirmed = is_finished(after)
+                actual = round(((after or {}).get("rate") or 0) * 100, 1)
+                stats = getattr(hb, "beat_stats", {}) or {}
                 if stop_event.is_set():
-                    finish(t, "stopped", detail="已随停止请求结束")
+                    finish(t, "stopped", detail="已随停止请求结束",
+                           absolute_pct=actual if after else None)
+                elif confirmed:
+                    finish(t, "completed",
+                           detail=f"平台已确认（{actual:.1f}%）", done_pct=True)
                 elif ok:
-                    finish(t, "completed", detail="播放完成", done_pct=True)
+                    # 心跳发完了但平台没记账：明确失败，不再假装完成。
+                    finish(t, "failed",
+                           detail=(f"平台未确认（记录 {actual:.1f}%"
+                                   f"，发送 {stats.get('sent', 0)} 次心跳"
+                                   f"，拒绝 {stats.get('rejected', 0)}"
+                                   f"，无响应 {stats.get('transport', 0)}）"),
+                           absolute_pct=actual if after else None)
                 else:
                     finish(t, "failed", detail="播放未完成（详见日志）")
             except StopRequested:

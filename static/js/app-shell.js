@@ -31,7 +31,7 @@
     window.desktopToggleMaximize = function () {
         if (window.pywebview && window.pywebview.api && typeof window.pywebview.api.toggle_maximize === 'function') {
             window.pywebview.api.toggle_maximize().then(function (isMax) {
-                window.updateMaximizeIcon(isMax);
+                if (typeof isMax === 'boolean') window.updateMaximizeIcon(isMax);
             }).catch(function () {});
         }
     };
@@ -52,11 +52,18 @@
         'yuketang': { title: '课程控制台', subtitle: '雨课堂课程同步与任务监控' },
         'settings': { title: '系统设置', subtitle: '偏好配置与快捷键说明' }
     };
+    const VIEW_ORDER = ['home', 'practice', 'banks', 'review', 'yuketang', 'stats', 'settings'];
 
     let currentActiveView = 'home';
     let navHistory = [];
     let navHistoryIndex = -1;
     let isNavigatingHistory = false;
+    let activePanelAnimations = [];
+    let viewMotionRequest = 0;
+    let sidebarGliderAnimation = null;
+    let courseAssets = null;
+    let homeCourseTimer = null;
+    let homeCourseRequest = null;
 
     function updateNavCapsuleState() {
         const backBtn = document.getElementById('navBackBtn');
@@ -74,6 +81,120 @@
         }
     }
 
+    function prefersReducedMotion() {
+        return typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    }
+
+    function springResponse(progress, stiffness, damping, mass) {
+        if (progress <= 0) return 0;
+        if (progress >= 1) return 1;
+        const omega0 = Math.sqrt(stiffness / mass);
+        const zeta = damping / (2 * Math.sqrt(stiffness * mass));
+        const time = progress * 0.62;
+        if (zeta < 1) {
+            const omegaD = omega0 * Math.sqrt(1 - zeta * zeta);
+            return 1 - Math.exp(-zeta * omega0 * time) *
+                (Math.cos(omegaD * time) + (zeta * omega0 / omegaD) * Math.sin(omegaD * time));
+        }
+        return 1 - Math.exp(-omega0 * time) * (1 + omega0 * time);
+    }
+
+    function buildSpringFrames(distance, options) {
+        const settings = options || {};
+        const steps = settings.steps || 32;
+        const stiffness = settings.stiffness || 165;
+        const damping = settings.damping || 15;
+        const mass = settings.mass || 1;
+        const frames = [];
+        for (let index = 0; index <= steps; index++) {
+            const offset = index / steps;
+            const response = index === steps ? 1 : springResponse(offset, stiffness, damping, mass);
+            const opacityProgress = Math.min(1, offset / 0.58);
+            frames.push({
+                offset,
+                opacity: 0.08 + 0.92 * opacityProgress,
+                transform: `translate3d(${distance * (1 - response)}px, 0, 0) scale(${0.988 + 0.012 * response})`
+            });
+        }
+        return frames;
+    }
+
+    function ensureSidebarGlider() {
+        const sidebar = document.getElementById('appSidebar');
+        const body = sidebar && sidebar.querySelector('.sidebar-body');
+        if (!sidebar || !body) return null;
+        let glider = body.querySelector('.sidebar-active-glider');
+        if (!glider) {
+            glider = document.createElement('span');
+            glider.className = 'sidebar-active-glider';
+            glider.setAttribute('aria-hidden', 'true');
+            body.appendChild(glider);
+            sidebar.classList.add('has-active-glider');
+        }
+        return glider;
+    }
+
+    function moveSidebarGlider(target, shouldAnimate) {
+        const glider = ensureSidebarGlider();
+        const body = glider && glider.parentElement;
+        if (!glider || !body || !target) return;
+
+        const bodyRect = body.getBoundingClientRect();
+        const targetRect = target.getBoundingClientRect();
+        const targetY = targetRect.top - bodyRect.top;
+        const targetHeight = targetRect.height;
+
+        if (!glider._positioned || !shouldAnimate || prefersReducedMotion() ||
+                typeof glider.animate !== 'function') {
+            if (sidebarGliderAnimation) sidebarGliderAnimation.cancel();
+            sidebarGliderAnimation = null;
+            glider.style.transform = `translate3d(0, ${targetY}px, 0)`;
+            glider.style.height = `${targetHeight}px`;
+            glider.style.opacity = '1';
+            glider._positioned = true;
+            return;
+        }
+
+        const currentRect = glider.getBoundingClientRect();
+        const currentY = currentRect.top - bodyRect.top;
+        const currentHeight = currentRect.height || targetHeight;
+        if (sidebarGliderAnimation) sidebarGliderAnimation.cancel();
+
+        glider.style.transform = `translate3d(0, ${targetY}px, 0)`;
+        glider.style.height = `${targetHeight}px`;
+        glider.style.opacity = '1';
+        glider.classList.remove('is-settling');
+        void glider.offsetWidth;
+        glider.classList.add('is-settling');
+
+        const frames = [];
+        const steps = 36;
+        for (let index = 0; index <= steps; index++) {
+            const offset = index / steps;
+            const response = index === steps ? 1 : springResponse(offset, 185, 16, 1);
+            const y = currentY + (targetY - currentY) * response;
+            const height = currentHeight + (targetHeight - currentHeight) * response;
+            frames.push({
+                offset,
+                transform: `translate3d(0, ${y}px, 0)`,
+                height: `${height}px`
+            });
+        }
+        const animation = glider.animate(frames, {
+            duration: 330,
+            easing: 'linear',
+            fill: 'both'
+        });
+        sidebarGliderAnimation = animation;
+        animation.finished.catch(function () {}).finally(function () {
+            if (sidebarGliderAnimation === animation) {
+                sidebarGliderAnimation = null;
+                try { animation.cancel(); } catch (e) {}
+            }
+        });
+    }
+
     /**
      * 导航到指定视图
      * @param {string} viewName 视图名称 (home|practice|banks|review|stats|yuketang|settings)
@@ -81,7 +202,18 @@
      */
     AppShell.navigate = function (viewName, params) {
         if (!VIEW_CONFIG[viewName]) viewName = 'home';
+        const isStartup = params?.source === 'startup';
+        const previousView = currentActiveView;
+        const explicitDirection = params && params.direction;
+        const previousOrder = VIEW_ORDER.indexOf(previousView);
+        const nextOrder = VIEW_ORDER.indexOf(viewName);
+        const direction = explicitDirection === 'back' || explicitDirection === 'forward'
+            ? explicitDirection
+            : (nextOrder < previousOrder ? 'back' : 'forward');
+        const motionDirection = params && params.motionDirection === 'right' ? 'right' : 'left';
         currentActiveView = viewName;
+        if (previousView === 'yuketang' && viewName !== 'yuketang') window.setCourseConsoleActive?.(false);
+        if (previousView === 'home' && viewName !== 'home') stopHomeCourseRefresh();
 
         // 维护应用内导航历史栈
         if (!isNavigatingHistory) {
@@ -93,60 +225,167 @@
         }
         updateNavCapsuleState();
 
-        // 1. 切换侧边栏活动态
-        document.querySelectorAll('.sidebar-item[data-view]').forEach(item => {
-            const isMatch = item.getAttribute('data-view') === viewName;
-            item.classList.toggle('active', isMatch);
-            if (isMatch) {
-                item.setAttribute('aria-current', 'page');
-            } else {
-                item.removeAttribute('aria-current');
+        const commitNavigation = function () {
+            document.body.dataset.appView = viewName;
+            document.documentElement.dataset.appView = viewName;
+
+            // 1. 切换侧边栏活动态
+            let activeSidebarItem = null;
+            document.querySelectorAll('.sidebar-item[data-view]').forEach(item => {
+                const isMatch = item.getAttribute('data-view') === viewName;
+                item.classList.toggle('active', isMatch);
+                if (isMatch) {
+                    activeSidebarItem = item;
+                    item.setAttribute('aria-current', 'page');
+                } else {
+                    item.removeAttribute('aria-current');
+                }
+            });
+            moveSidebarGlider(activeSidebarItem, !isStartup && previousView !== viewName);
+
+            // 2. 更新顶栏标题与副标
+            const cfg = VIEW_CONFIG[viewName];
+            const titleEl = document.getElementById('shellTitle');
+            const subtitleEl = document.getElementById('shellSubtitle');
+            if (titleEl) titleEl.textContent = cfg.title;
+            if (subtitleEl) subtitleEl.textContent = cfg.subtitle;
+
+            // 更新顶栏上下文操作按钮
+            const actionBtn = document.getElementById('topbarActionBtn');
+            if (actionBtn) {
+                actionBtn.style.display = viewName === 'yuketang' || viewName === 'settings' ? 'none' : 'inline-flex';
             }
-        });
 
-        // 2. 更新顶栏标题与副标
-        const cfg = VIEW_CONFIG[viewName];
-        const titleEl = document.getElementById('shellTitle');
-        const subtitleEl = document.getElementById('shellSubtitle');
-        if (titleEl) titleEl.textContent = cfg.title;
-        if (subtitleEl) subtitleEl.textContent = cfg.subtitle;
+            // 3. 同步切换活动面板；旧页面立即退出文档流，杜绝双层快照闪叠。
+            document.querySelectorAll('.view-panel').forEach(panel => {
+                const isTarget = panel.id === 'view-' + viewName;
+                panel.classList.toggle('active', isTarget);
+            });
 
-        // 更新顶栏上下文操作按钮
-        const actionBtn = document.getElementById('topbarActionBtn');
-        if (actionBtn) {
-            if (viewName === 'yuketang') {
-                actionBtn.style.display = 'inline-flex';
-                actionBtn.title = '重新配置雨课堂参数';
-                actionBtn.onclick = () => { if (typeof doReset === 'function') doReset(); };
-                actionBtn.innerHTML = '<span data-icon="sliders"></span> 换课配置';
-            } else if (viewName === 'settings') {
-                actionBtn.style.display = 'none';
-            } else {
-                actionBtn.style.display = 'inline-flex';
-                actionBtn.title = '快速切换题库';
-                actionBtn.onclick = () => { if (typeof showBankSelectScreen === 'function') showBankSelectScreen(); };
-                actionBtn.innerHTML = '<span data-icon="book"></span> 切换题库';
+            // 4. 关闭移动端/窄屏抽屉
+            AppShell.closeDrawer();
+
+            // 5. 更新 URL Hash（无刷新且支持浏览器前进后退）
+            if (window.location.hash !== '#' + viewName) {
+                window.history.replaceState(null, '', '#' + viewName);
             }
-            if (window.renderIcons) window.renderIcons();
-        }
 
-        // 3. 切换视图主面板
-        document.querySelectorAll('.view-panel').forEach(panel => {
-            const isTarget = panel.id === 'view-' + viewName;
-            panel.classList.toggle('active', isTarget);
+            // 6. 视图激活时的专属生命周期钩子
+            return onViewActivated(viewName, params);
+        };
+
+        // 先完成路由和内容更新，再只动画新页面的内容层；固定工具栏不参与 transform。
+        const ready = commitNavigation();
+        if (isStartup || previousView === viewName) return;
+
+        activePanelAnimations.forEach(animation => {
+            try { animation.cancel(); } catch (e) {}
         });
-
-        // 4. 关闭移动端/窄屏抽屉
-        AppShell.closeDrawer();
-
-        // 5. 更新 URL Hash（无刷新且支持浏览器前进后退）
-        if (window.location.hash !== '#' + viewName) {
-            window.history.replaceState(null, '', '#' + viewName);
+        activePanelAnimations = [];
+        const request = ++viewMotionRequest;
+        if (ready) {
+            ready.then(loaded => {
+                if (loaded && request === viewMotionRequest) animateNavigation(viewName, params, direction, motionDirection);
+            });
+        } else {
+            animateNavigation(viewName, params, direction, motionDirection);
         }
-
-        // 6. 视图激活时的专属生命周期钩子
-        onViewActivated(viewName, params);
     };
+
+    function animateNavigation(viewName, params, direction, motionDirection) {
+        const reduceMotion = prefersReducedMotion();
+        const panel = document.getElementById('view-' + viewName);
+        if (!panel || reduceMotion) return;
+
+        let targets;
+        if (viewName === 'home') {
+            targets = [
+                panel.querySelector('#homeContinueCard'),
+                ...panel.querySelectorAll('.win-card-grid .win-action-card')
+            ].filter(Boolean);
+        } else if (viewName === 'practice') {
+            targets = [
+                panel.querySelector('.top-zone'),
+                panel.querySelector('#questionsContainer'),
+                panel.querySelector('#notePanel')
+            ].filter(Boolean);
+        } else if (viewName === 'yuketang') {
+            const yuketangRoot = panel.querySelector('.yk-app');
+            targets = yuketangRoot ? Array.from(yuketangRoot.children) : [];
+        } else {
+            const contentRoot = panel.firstElementChild;
+            targets = contentRoot ? Array.from(contentRoot.children) : Array.from(panel.children);
+        }
+
+        const visibleTargets = targets.filter(target => {
+            const style = window.getComputedStyle(target);
+            return style.position !== 'fixed' && style.display !== 'none' &&
+                style.visibility !== 'hidden' && target.getClientRects().length > 0;
+        }).map(target => ({ target, rect: target.getBoundingClientRect() }));
+        visibleTargets.sort((left, right) => {
+            const rowDelta = left.rect.top - right.rect.top;
+            return Math.abs(rowDelta) > 12 ? rowDelta : left.rect.left - right.rect.left;
+        });
+
+        const isBack = direction === 'back';
+        const distance = motionDirection === 'left' ? 52 : -52;
+        const duration = params && params.source === 'sidebar' ? 274 : (isBack ? 242 : 258);
+        const frames = buildSpringFrames(distance);
+
+        let currentRowTop = null;
+        let rowIndex = -1;
+        let columnIndex = 0;
+        visibleTargets.slice(0, 8).forEach(({ target, rect: { top } }) => {
+            if (currentRowTop === null || Math.abs(top - currentRowTop) > 16) {
+                currentRowTop = top;
+                rowIndex++;
+                columnIndex = 0;
+            } else {
+                columnIndex++;
+            }
+
+            if (typeof target.animate !== 'function') return;
+            // The first row starts immediately. The last group settles within 330ms.
+            const delay = Math.min(rowIndex * 22 + columnIndex * 8, 56);
+            const animation = target.animate(frames, {
+                duration,
+                delay,
+                easing: 'linear',
+                fill: 'both'
+            });
+            activePanelAnimations.push(animation);
+            animation.finished.catch(function () {}).finally(function () {
+                if (activePanelAnimations.includes(animation)) {
+                    try { animation.cancel(); } catch (e) {}
+                    activePanelAnimations = activePanelAnimations.filter(item => item !== animation);
+                }
+            });
+        });
+
+        [document.getElementById('shellTitle'), document.getElementById('shellSubtitle')]
+            .filter(Boolean)
+            .forEach((target, index) => {
+                if (typeof target.animate !== 'function') return;
+                const titleDistance = motionDirection === 'left' ? 20 : -20;
+                const animation = target.animate(buildSpringFrames(titleDistance, {
+                    steps: 24,
+                    stiffness: 185,
+                    damping: 16
+                }), {
+                    duration: isBack ? 188 : 208,
+                    delay: index * 16,
+                    easing: 'linear',
+                    fill: 'both'
+                });
+                activePanelAnimations.push(animation);
+                animation.finished.catch(function () {}).finally(function () {
+                    if (activePanelAnimations.includes(animation)) {
+                        try { animation.cancel(); } catch (e) {}
+                        activePanelAnimations = activePanelAnimations.filter(item => item !== animation);
+                    }
+                });
+            });
+    }
 
     /**
      * 原生导航胶囊：后退
@@ -155,12 +394,11 @@
         if (navHistoryIndex > 0) {
             navHistoryIndex--;
             isNavigatingHistory = true;
-            const wb = document.querySelector('.workbench-body');
-            if (wb) {
-                wb.classList.add('navigating-back');
-                setTimeout(() => { if (wb) wb.classList.remove('navigating-back'); }, 180);
-            }
-            AppShell.navigate(navHistory[navHistoryIndex]);
+            AppShell.navigate(navHistory[navHistoryIndex], {
+                direction: 'back',
+                motionDirection: 'left',
+                source: 'history'
+            });
             isNavigatingHistory = false;
             updateNavCapsuleState();
         }
@@ -173,7 +411,11 @@
         if (navHistoryIndex < navHistory.length - 1) {
             navHistoryIndex++;
             isNavigatingHistory = true;
-            AppShell.navigate(navHistory[navHistoryIndex]);
+            AppShell.navigate(navHistory[navHistoryIndex], {
+                direction: 'forward',
+                motionDirection: 'right',
+                source: 'history'
+            });
             isNavigatingHistory = false;
             updateNavCapsuleState();
         }
@@ -249,15 +491,87 @@
         AppShell.toggleDrawer(false);
     };
 
-    /**
-     * 视图激活联动处理
-     */
+    function loadCourseAsset(element) {
+        return new Promise((resolve, reject) => {
+            element.addEventListener('load', resolve, { once: true });
+            element.addEventListener('error', () => {
+                element.remove();
+                reject(new Error('课程控制台资源加载失败'));
+            }, { once: true });
+            document.head.append(element);
+        });
+    }
+
+    async function openCourseConsole() {
+        const panel = document.getElementById('embeddedCourse');
+        const loading = document.getElementById('courseLoading');
+        if (panel.hidden) {
+            loading.textContent = '正在打开课程控制台…';
+            try {
+                courseAssets ??= (async () => {
+                    if (!document.getElementById('embeddedCourseStyles')) {
+                        const link = document.createElement('link');
+                        link.id = 'embeddedCourseStyles';
+                        link.rel = 'stylesheet';
+                        link.href = '/static/css/yuketang.css?v=2.0';
+                        await loadCourseAsset(link);
+                    }
+                    const script = document.createElement('script');
+                    script.src = '/static/js/yuketang.js?v=2.7.1';
+                    await loadCourseAsset(script);
+                })();
+                await courseAssets;
+                panel.hidden = false;
+                loading.hidden = true;
+            } catch (error) {
+                courseAssets = null;
+                loading.textContent = '课程控制台加载失败，请点侧栏重试。';
+                return false;
+            }
+        }
+        if (currentActiveView === 'yuketang') window.setCourseConsoleActive(true);
+        return true;
+    }
+
+    function stopHomeCourseRefresh() {
+        clearTimeout(homeCourseTimer);
+        homeCourseRequest?.abort();
+        homeCourseRequest = null;
+    }
+
+    async function updateHomeCourse() {
+        stopHomeCourseRefresh();
+        const request = new AbortController();
+        homeCourseRequest = request;
+        try {
+            const response = await fetch('/api/yuketang/status?summary=1', { signal: request.signal });
+            if (!response.ok) return;
+            const snap = await response.json();
+            if (homeCourseRequest !== request || currentActiveView !== 'home') return;
+            const stages = { ready: '待启动', running: '执行中', stopped: '已暂停', finished: '已完成', error: '执行异常' };
+            const label = snap.state === 'running' && snap.stop_requested ? '正在暂停' : stages[snap.state];
+            const total = snap.stats.total;
+            const done = snap.stats.done + snap.stats.skipped + snap.stats.failed;
+            document.getElementById('homeCourseAction').textContent = snap.state === 'idle' ? '配置课程' : '查看当前课程';
+            document.getElementById('homeCourseDetail').textContent = snap.state === 'idle' ? '尚未分析课程' :
+                snap.state === 'analyzing' ? `分析中 · 已发现 ${snap.discovered} 项` :
+                total ? `${label} · 已处理 ${done} / ${total} 项` : label;
+        } catch (error) {
+            // 保留最近一次成功读取的摘要。
+        } finally {
+            if (homeCourseRequest === request) {
+                homeCourseRequest = null;
+                homeCourseTimer = setTimeout(updateHomeCourse, 8000);
+            }
+        }
+    }
+
+    /** 视图激活联动处理 */
     function onViewActivated(viewName, params) {
         try {
             // 如果不在练习视图，隐藏题库全屏弹层避免遮挡
             if (viewName !== 'practice') {
-                const bScreen = document.getElementById('bankSelectScreen');
-                if (bScreen) bScreen.style.display = 'none';
+                hideBankSelectScreen();
             }
 
             if (viewName === 'banks') {
@@ -268,12 +582,13 @@
                 if (!hasBank) {
                     if (typeof showBankSelectScreen === 'function') showBankSelectScreen();
                 } else {
-                    const bScreen = document.getElementById('bankSelectScreen');
-                    if (bScreen) bScreen.style.display = 'none';
+                    hideBankSelectScreen();
+                    updateTabsUI();
+                    if (params?.source === 'bank-load') return;
                     if (state.practiceQuestions && state.practiceQuestions.length > 0) {
                         if (typeof renderCurrentQuestion === 'function') renderCurrentQuestion();
                     } else if (typeof startPractice === 'function') {
-                        startPractice();
+                        startPractice({ promptOnComplete: params?.source !== 'startup' });
                     }
                 }
             } else if (viewName === 'review') {
@@ -287,11 +602,11 @@
             } else if (viewName === 'stats') {
                 if (typeof updateStats === 'function') updateStats();
             } else if (viewName === 'yuketang') {
-                if (typeof renderNow === 'function') renderNow();
-                if (typeof startPolling === 'function') startPolling();
+                if (document.getElementById('embeddedCourse').hidden) return openCourseConsole();
+                window.setCourseConsoleActive(true);
             } else if (viewName === 'home') {
                 if (typeof updateStats === 'function') updateStats();
-                if (typeof loadBankList === 'function') loadBankList();
+                updateHomeCourse();
             }
         } catch (err) {
             console.error('[AppShell] onViewActivated error for ' + viewName + ':', err);
@@ -301,7 +616,7 @@
     /**
      * 初始化外壳事件与路由
      */
-    function initShell() {
+    AppShell.init = function () {
         // ---- 桌面模式检测 (pywebview) ----
         if (window.pywebview) {
             document.body.classList.add('desktop-mode');
@@ -313,7 +628,10 @@
             item.addEventListener('click', function (e) {
                 e.preventDefault();
                 const target = this.getAttribute('data-view');
-                AppShell.navigate(target);
+                AppShell.navigate(target, {
+                    motionDirection: 'left',
+                    source: 'sidebar'
+                });
             });
         });
 
@@ -342,6 +660,13 @@
         AppShell.syncSidebarWidth();
         window.addEventListener('resize', AppShell.syncSidebarWidth);
         const sidebarEl = document.getElementById('appSidebar');
+        if (sidebarEl) {
+            sidebarEl.addEventListener('transitionend', function (event) {
+                if (event.target !== sidebarEl ||
+                        (event.propertyName !== 'width' && event.propertyName !== 'transform')) return;
+                moveSidebarGlider(sidebarEl.querySelector('.sidebar-item.active[data-view]'), false);
+            });
+        }
         if (sidebarEl && window.ResizeObserver) {
             try {
                 const ro = new ResizeObserver(() => { AppShell.syncSidebarWidth(); });
@@ -355,8 +680,7 @@
         }
 
         if (urlParams.get('test_wrong') === '1') {
-            const bs = document.getElementById('bankSelectScreen');
-            if (bs) bs.style.display = 'none';
+            hideBankSelectScreen();
             const gw = document.getElementById('groupWrongFilters');
             if (gw) gw.style.display = 'inline-flex';
             const gr = document.getElementById('groupWrongReview');
@@ -366,8 +690,7 @@
         }
 
         if (urlParams.get('load_sample') === '1') {
-            const bs = document.getElementById('bankSelectScreen');
-            if (bs) bs.style.display = 'none';
+            hideBankSelectScreen();
             if (typeof selectBank === 'function') selectBank('示例题库.json');
         }
 
@@ -416,12 +739,6 @@
             });
         }
 
-        AppShell.navigate(initialView);
-    }
-
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', initShell);
-    } else {
-        initShell();
-    }
+        AppShell.navigate(initialView, { source: 'startup' });
+    };
 })();

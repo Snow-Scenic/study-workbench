@@ -56,79 +56,47 @@ document.addEventListener('keydown', function (e) {
  * 首页点击“继续练习”快捷动作：记忆题库直达练习，未加载时从 localStorage 恢复或弹窗
  */
 function resumeHomePractice() {
-    const state = (window.getAppState && window.getAppState()) || {};
-    if (state.allQuestions && state.allQuestions.length > 0) {
-        if (window.AppShell && typeof window.AppShell.navigate === 'function') window.AppShell.navigate('practice');
-        if (state.practiceQuestions && state.practiceQuestions.length > 0) {
-            if (typeof renderCurrentQuestion === 'function') renderCurrentQuestion();
-        } else if (typeof startPractice === 'function') {
-            startPractice();
-        }
-        return;
+    if (!allQuestions.length) restorePracticeSession();
+    if (window.AppShell && typeof window.AppShell.navigate === 'function') {
+        window.AppShell.navigate('practice');
+    } else if (allQuestions.length) {
+        startPractice();
+    } else {
+        showBankSelectScreen();
     }
-    // 尝试从 localStorage 恢复
-    if (typeof loadFromLocalStorage === 'function') {
-        const name = loadFromLocalStorage();
-        if (name && Object.keys(questionBank).length > 0) {
-            initAllQuestions();
-            tabsIntroPending = true;
-            renderSectionTabs();
-            updateStats();
-            const appTitle = document.getElementById('appTitle');
-            if (appTitle) appTitle.textContent = name;
-            if (window.AppShell && typeof window.AppShell.navigate === 'function') window.AppShell.navigate('practice');
-            if (typeof startPractice === 'function') startPractice();
-            return;
-        }
-    }
-    // 未有题库，导航至练习页并弹出题库选择层
-    if (window.AppShell && typeof window.AppShell.navigate === 'function') window.AppShell.navigate('practice');
-    if (typeof showBankSelectScreen === 'function') showBankSelectScreen();
 }
 window.resumeHomePractice = resumeHomePractice;
 
-window.addEventListener('load', () => {
-    // 恢复主题与阈值设置
-    const urlTheme = location.search.indexOf('theme=dark') !== -1 ? 'dark' : (location.search.indexOf('theme=light') !== -1 ? 'light' : null);
-    const savedTheme = urlTheme || localStorage.getItem('quiz_theme');
-    if (savedTheme) { currentTheme = savedTheme; }
-    setTheme(currentTheme);
-    const savedThreshold = parseInt(localStorage.getItem('quiz_settings_threshold'));
+function restorePracticeSession() {
+    const name = loadFromLocalStorage();
+    if (!name) return;
+    initAllQuestions();
+    if (!allQuestions.length) return;
+
+    tabsIntroPending = false;
+    renderSectionTabs();
+    const title = document.getElementById('appTitle');
+    if (title) title.textContent = name;
+    updateStats();
+}
+
+function initWorkbench() {
+    // 首套路由在存档恢复后启动，选择层与题卡因此只渲染一次。
+    restorePracticeSession();
+    const urlTheme = new URLSearchParams(location.search).get('theme');
+    const savedTheme = localStorage.getItem('quiz_theme');
+    setTheme(urlTheme === 'dark' || urlTheme === 'light' ? urlTheme : (savedTheme || currentTheme));
+    const savedThreshold = parseInt(localStorage.getItem('quiz_settings_threshold'), 10);
     if (savedThreshold) {
         removalThreshold = savedThreshold;
         const threshEl = document.getElementById('removeThreshold');
         if (threshEl) threshEl.value = savedThreshold;
     }
+    window.AppShell.init();
+}
 
-    // 尝试静默恢复最近会话（填充首页继续卡片与当前题库状态）
-    if (typeof loadFromLocalStorage === 'function') {
-        const loadedName = loadFromLocalStorage();
-        if (loadedName && Object.keys(questionBank).length > 0) {
-            initAllQuestions();
-            tabsIntroPending = false;
-            renderSectionTabs();
-            updateStats();
-            const appTitle = document.getElementById('appTitle');
-            if (appTitle) appTitle.textContent = loadedName;
-            const hName = document.getElementById('homeBankName');
-            if (hName) hName.textContent = loadedName;
-            const hCount = document.getElementById('homeBankCount');
-            if (hCount) hCount.textContent = allQuestions.length + ' 题';
-            const hText = document.getElementById('homeProgressText');
-            if (hText) hText.textContent = `已就绪 · 共 ${allQuestions.length} 题`;
-        }
-    }
-
-    if (!window.AppShell || window.AppShell.getCurrentView() === 'practice') {
-        const state = (window.getAppState && window.getAppState()) || {};
-        if (!state.allQuestions || state.allQuestions.length === 0) {
-            showBankSelectScreen();
-        }
-    } else {
-        loadBankList();
-    }
-});
-
-window.addEventListener('beforeunload', () => {
-    saveToLocalStorage();
-});
+if (document.readyState === 'interactive' || document.readyState === 'complete') {
+    initWorkbench();
+} else {
+    document.addEventListener('DOMContentLoaded', initWorkbench, { once: true });
+}

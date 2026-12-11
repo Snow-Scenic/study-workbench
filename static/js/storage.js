@@ -44,7 +44,7 @@ function savePortableState(immediate = false) {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ storage: portableStorageSnapshot() }),
-            keepalive: true,
+            keepalive: immediate,
         }).catch(() => {});
     };
     if (immediate) {
@@ -67,7 +67,7 @@ function _safeSetItem(key, value) {
     }
 }
 
-function saveToLocalStorage() {
+function saveToLocalStorage({ includeBank = true } = {}) {
     const qb = window.questionBank || (typeof questionBank !== 'undefined' ? questionBank : {});
     const bn = window.currentBankName || (typeof currentBankName !== 'undefined' ? currentBankName : '');
     const wr = window.wrongRecords || (typeof wrongRecords !== 'undefined' ? wrongRecords : {});
@@ -80,7 +80,7 @@ function saveToLocalStorage() {
 
     let failed = 0;
     const put = (key, make) => { if (!_safeSetItem(key, make)) failed++; };
-    put(STORAGE_KEYS.bank, () => JSON.stringify(qb));
+    if (includeBank) put(STORAGE_KEYS.bank, () => JSON.stringify(qb));
     put(STORAGE_KEYS.bankName, () => bn);
     put(STORAGE_KEYS.wrongRecords, () => JSON.stringify(wr));
     put(STORAGE_KEYS.answeredIds, () => JSON.stringify([...ai]));

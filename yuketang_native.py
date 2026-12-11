@@ -4,12 +4,17 @@
 保存在内存中传入，模块不会读取 .env、不会写入凭据或访问本地参考目录。
 """
 import json
-import random
 import struct
 import threading
 import time
 
 import requests
+
+
+# 心跳序号：进程级单调递增，多个 worker 并发时不会各自从 1 重来。
+# 服务端若按 (账号, 会话) 判重，per-instance 计数器会出现重复序号。
+_SEQUENCE = 0
+_SEQUENCE_LOCK = threading.Lock()
 
 
 class NativeYuketangHeartbeat:
@@ -279,9 +284,10 @@ class NativeYuketangHeartbeat:
     def create_heartbeat_data(self, event_type, current_position, first_position=None, speed=1.0):
         p = self.video_params
         first_position = current_position if first_position is None else first_position
-        with self._sequence_lock:
-            self._sequence += 1
-            sequence = self._sequence
+        global _SEQUENCE
+        with _SEQUENCE_LOCK:
+            _SEQUENCE += 1
+            sequence = _SEQUENCE
         return {"i": 5, "et": event_type, "p": "web", "n": "ali-cdn.xuetangx.com",
                 "lob": "ykt", "cp": current_position, "fp": first_position,
                 "tp": current_position, "sp": speed, "ts": str(int(time.time() * 1000)),
@@ -299,6 +305,12 @@ class NativeYuketangHeartbeat:
             return None
 
     def simulate_video_watching(self, speed=1.0, interval=5, start_position=0):
+        """按播放进度发送心跳。
+
+        平台只把 ``et="heartbeat"`` 的事件计入观看时长；``playing``/``waiting``
+        只更新播放位置。实测把周期事件写成 playing 时，接口全部返回 200 但
+        ``watch_length`` 一直是 0，因此周期事件必须固定为 heartbeat。
+        """
         total = self._number(self.video_params.get("duration"))
         if total <= 0:
             return False
@@ -309,8 +321,8 @@ class NativeYuketangHeartbeat:
         while current < total:
             time.sleep(interval)
             current = min(total, current + interval * speed)
-            event = random.choice(("playing", "playing", "playing", "waiting"))
-            self.send_heartbeat([self.create_heartbeat_data(event, current, first, speed)])
+            self.send_heartbeat([self.create_heartbeat_data("heartbeat", current, first, speed)])
+        # 结束阶段保持原实现的 videoend/pause，不改动平台对“播完”的判定路径。
         for event in ("videoend", "pause"):
             self.send_heartbeat([self.create_heartbeat_data(event, total, first, speed)])
         return True
@@ -320,7 +332,18 @@ class NativeYuketangHeartbeat:
 
     def smart_watch_video(self, speed=1.5, interval=5):
         progress = self.get_current_progress_info()
-        if progress and progress.get("rate", 0) >= 0.9:
+        # 只有平台明确 completed 或覆盖率达标才算已看完；位置到了片尾不算。
+        if progress and (progress.get("completed") or (progress.get("rate") or 0) >= 0.9):
             return True
-        start = max(0, progress.get("last_point", 0) - 10) if progress else 0
+        total = self._number(self.video_params.get("duration"))
+        start = 0.0
+        if progress:
+            # 续播锚点用平台的「第一个未观看点」。last_point 是播放头位置，
+            # 可能停在片尾而覆盖率仍很低，用它会在片尾空转、几秒就“播完”。
+            resume = progress.get("resume_point")
+            if resume is None:
+                resume = max(0.0, (progress.get("last_point") or 0) - 10)
+            start = max(0.0, self._number(resume))
+        if total and start >= total - 2:
+            start = 0.0
         return self.simulate_video_watching(speed=speed, interval=interval, start_position=start)

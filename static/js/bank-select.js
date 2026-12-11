@@ -3,7 +3,7 @@
 
 function showBankSelectScreen() {
     const bss = document.getElementById('bankSelectScreen');
-    if (bss) bss.style.display = 'flex';
+    if (bss) bss.hidden = false;
     if (typeof hideImportScreen === 'function') {
         hideImportScreen();
     } else {
@@ -11,6 +11,11 @@ function showBankSelectScreen() {
         if (imp) imp.classList.remove('active');
     }
     loadBankList();
+}
+
+function hideBankSelectScreen() {
+    const screen = document.getElementById('bankSelectScreen');
+    if (screen) screen.hidden = true;
 }
 
 function loadBankList() {
@@ -192,6 +197,7 @@ if (document.getElementById('pdContinueBtn')) {
 
 // 显式挂载到 window，保证跨模块调用与内联 onclick 绝不丢失
 window.showBankSelectScreen = showBankSelectScreen;
+window.hideBankSelectScreen = hideBankSelectScreen;
 window.loadBankList = loadBankList;
 window.selectBank = selectBank;
 window.showProgressDialog = showProgressDialog;

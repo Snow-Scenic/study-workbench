@@ -15,14 +15,29 @@ def test_build_contract():
     assert '--hiddenimports' not in script
     assert script.count('--hidden-import ') == 4
     assert 'cd /d "%~dp0"' in script
-    name = 'StudyWorkbench.Desktop.v1.3.0'
+    name = 'StudyWorkbench.Desktop.v1.3.1'
     assert '--name ' + name + ' ' in script
     for doc in ['README.md', 'README.en.md']:
         assert 'dist\\' + name + '.exe' in text(doc)
-    desktop_build = script.split('StudyWorkbench.Desktop.v1.3.0', 1)[0]
+    desktop_build = script.split('StudyWorkbench.Desktop.v1.3.1', 1)[0]
     assert '--windowed' in desktop_build
     for module in ['PyQt5', 'PyQt6', 'PySide2', 'PySide6', 'qtpy']:
         assert f'--exclude-module {module}' in desktop_build
+    assert '-m PyInstaller ' in script
+    assert '--add-data "examples\\demo-bank.json;question_banks"' in script
+    assert '--add-data "study_workbench_data.json' not in script
+    assert '--add-data "question_banks;' not in script
+
+
+def test_bundled_demo_covers_supported_question_types():
+    import json
+
+    bank = json.loads(text('examples/demo-bank.json'))
+    questions = [q for cat in bank['categories'].values() for q in cat['questions']]
+    assert bank['meta']['name'] == '示例题库'
+    assert len(questions) == 7
+    assert len({q['id'] for q in questions}) == len(questions)
+    assert {q['type'] for q in questions} == {'single', 'multi', 'judge', 'TF', 'en_single', 'matching'}
 
 
 def test_yuketang_platform_choice_is_available_in_both_shells():
@@ -95,7 +110,7 @@ def text(name):
 def test_desktop_uses_persistent_config_directory(monkeypatch, frozen):
     fake_sys = types.ModuleType('sys')
     fake_sys.frozen = frozen
-    fake_sys.executable = str(ROOT / 'dist' / 'StudyWorkbench.Desktop.v1.3.0.exe')
+    fake_sys.executable = str(ROOT / 'dist' / 'StudyWorkbench.Desktop.v1.3.1.exe')
     fake_sys._MEIPASS = str(ROOT / 'temporary_MEI')
     monkeypatch.setitem(sys.modules, 'sys', fake_sys)
     config = types.ModuleType('config')
@@ -126,3 +141,31 @@ def test_desktop_rejects_offscreen_saved_window_state():
     assert 'SM_XVIRTUALSCREEN = 76' in source
     assert 'visible_margin = 96' in source
     assert '_window_state_is_visible(state)' in source
+
+
+def test_maximize_button_uses_native_state_instead_of_initial_property(monkeypatch):
+    import desktop_app
+
+    calls = []
+    native = False
+
+    class Window:
+        # pywebview initializes this property when creating a window.
+        maximized = False
+
+        def maximize(self):
+            nonlocal native
+            native = True
+            calls.append('maximize')
+
+        def restore(self):
+            nonlocal native
+            native = False
+            calls.append('restore')
+
+    monkeypatch.setattr(desktop_app, '_native_is_maximized', lambda window: native)
+    monkeypatch.setattr(desktop_app, '_save_window_state', lambda window: calls.append('save normal'))
+    api = desktop_app.DesktopApi(Window())
+    assert api.toggle_maximize() is True
+    assert api.toggle_maximize() is False
+    assert calls == ['save normal', 'maximize', 'restore']

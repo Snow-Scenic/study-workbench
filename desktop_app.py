@@ -8,6 +8,7 @@
     python desktop_app.py
 """
 import ctypes
+from ctypes import wintypes
 import json
 import os
 import socket
@@ -56,6 +57,23 @@ if sys.stderr is None:
 # ============================================================
 
 _current_hwnd = None
+
+
+def _get_native_hwnd(window):
+    try:
+        native = getattr(window, 'native', None)
+        if native is None and window.gui:
+            native = window.gui.BrowserView.instances.get(window.uid)
+        return wintypes.HWND(native.Handle.ToInt64()) if native is not None else None
+    except (AttributeError, TypeError, KeyError):
+        return None
+
+
+def _native_is_maximized(window):
+    hwnd = _get_native_hwnd(window)
+    if not hwnd:
+        return None
+    return bool(ctypes.windll.user32.IsZoomed(hwnd))
 
 
 def _set_titlebar_dark_mode(hwnd, is_dark):
@@ -119,6 +137,7 @@ class DesktopApi:
     """提供给前端 JS 调用的桌面原生能力桥梁"""
     def __init__(self, window=None):
         self._window = window
+        self._maximize_lock = threading.Lock()
 
     def set_window(self, window):
         self._window = window
@@ -133,18 +152,20 @@ class DesktopApi:
         return True
 
     def toggle_maximize(self):
-        """最大化/还原窗口切换，返回切换后的最大化状态"""
-        try:
-            if self._window:
-                if getattr(self._window, 'maximized', False):
+        """按原生窗口的当前状态切换，返回切换后的实际状态。"""
+        with self._maximize_lock:
+            try:
+                is_maximized = _native_is_maximized(self._window)
+                if is_maximized is None:
+                    return None
+                if is_maximized:
                     self._window.restore()
-                    return False
                 else:
+                    _save_window_state(self._window)
                     self._window.maximize()
-                    return True
-        except Exception:
-            pass
-        return False
+                return _native_is_maximized(self._window)
+            except Exception:
+                return None
 
     def close(self):
         """关闭窗口并终止应用"""
@@ -160,6 +181,23 @@ class DesktopApi:
         global _current_hwnd
         if _current_hwnd:
             _set_titlebar_dark_mode(_current_hwnd, bool(is_dark))
+    def move_by(self, dx, dy):
+        """按屏幕增量移动无边框窗口，供顶栏拖拽使用。
+
+        pywebview 内建的 `pywebviewMoveWindow` 回调只在 easy_drag=True 时注册，
+        本项目用 easy_drag=False（避免整窗都能拖动），所以这里提供独立入口。
+        """
+        window = self._window
+        if not window:
+            return False
+        try:
+            x = int(getattr(window, "x", 0) or 0) + int(dx)
+            y = int(getattr(window, "y", 0) or 0) + int(dy)
+            window.move(x, y)
+            return True
+        except Exception:
+            return False
+
     def resize_window(self, width, height, edge):
         """通过 pywebview 的公开窗口 API 调整尺寸。
 
@@ -227,7 +265,7 @@ def _load_window_state():
             if (isinstance(state.get('x'), int) and isinstance(state.get('y'), int) and
                     isinstance(state.get('width'), int) and state['width'] >= MIN_WIDTH and
                     isinstance(state.get('height'), int) and state['height'] >= MIN_HEIGHT and
-                    _window_state_is_visible(state)):
+                    _window_state_is_visible(state) and not _window_state_covers_monitor(state)):
                 return state
     except Exception:
         pass
@@ -261,8 +299,13 @@ def _window_state_is_visible(state):
 
 
 def _save_window_state(window):
-    """保存当前窗口状态到 JSON 文件"""
+    """保存普通窗口的位置和尺寸。"""
     try:
+        hwnd = _get_native_hwnd(window)
+        if hwnd:
+            user32 = ctypes.windll.user32
+            if user32.IsZoomed(hwnd) or user32.IsIconic(hwnd):
+                return
         state = {
             'x': window.x,
             'y': window.y,
@@ -273,6 +316,31 @@ def _save_window_state(window):
             json.dump(state, f, indent=2)
     except Exception:
         pass
+
+
+def _window_state_covers_monitor(state):
+    """忽略旧版本误存的最大化工作区尺寸。"""
+    class MonitorInfo(ctypes.Structure):
+        _fields_ = [('size', wintypes.DWORD), ('monitor', wintypes.RECT),
+                    ('work', wintypes.RECT), ('flags', wintypes.DWORD)]
+
+    try:
+        left, top = state['x'], state['y']
+        rect = wintypes.RECT(left, top, left + state['width'], top + state['height'])
+        user32 = ctypes.windll.user32
+        monitor_from_rect = user32.MonitorFromRect
+        monitor_from_rect.restype = wintypes.HMONITOR
+        monitor = monitor_from_rect(ctypes.byref(rect), 2)  # MONITOR_DEFAULTTONEAREST
+        info = MonitorInfo(size=ctypes.sizeof(MonitorInfo))
+        if not monitor or not user32.GetMonitorInfoW(wintypes.HMONITOR(monitor), ctypes.byref(info)):
+            return False
+        for bounds in (info.work, info.monitor):
+            if (rect.left <= bounds.left + 8 and rect.top <= bounds.top + 8 and
+                    rect.right >= bounds.right - 8 and rect.bottom >= bounds.bottom - 8):
+                return True
+    except (AttributeError, OSError, TypeError, ValueError):
+        return False
+    return False
 
 
 # ============================================================
@@ -292,11 +360,16 @@ def _find_available_port(start_port, max_attempts=10):
     return None
 
 
+class _DesktopHTTPServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+    # WebView2 会在冷启动时并行预取样式和脚本，默认的 5 个等待位不足。
+    request_queue_size = 32
+
+
 def _start_server(port):
-    """在后台线程中启动 HTTP 服务器，返回 (httpd, actual_port)"""
-    socketserver.ThreadingTCPServer.allow_reuse_address = True
-    httpd = socketserver.ThreadingTCPServer(('127.0.0.1', port), MyHandler)
-    httpd.daemon_threads = True
+    """在后台线程中启动本机 HTTP 服务器。"""
+    httpd = _DesktopHTTPServer(('127.0.0.1', port), MyHandler)
 
     server_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     server_thread.start()
@@ -366,7 +439,7 @@ _DISABLE_BROWSER_JS = """
     window.desktopToggleMaximize = function() {
         if (window.pywebview && window.pywebview.api && typeof window.pywebview.api.toggle_maximize === 'function') {
             window.pywebview.api.toggle_maximize().then(function(isMax) {
-                if (typeof window.updateMaximizeIcon === 'function') {
+                if (typeof isMax === 'boolean' && typeof window.updateMaximizeIcon === 'function') {
                     window.updateMaximizeIcon(isMax);
                 }
             }).catch(function() {});
@@ -429,15 +502,19 @@ def main():
     api.set_window(window)
 
     # 4. 窗口就绪与显示回调
+    def sync_maximize_icon():
+        try:
+            is_maximized = _native_is_maximized(window)
+            if is_maximized is not None:
+                value = 'true' if is_maximized else 'false'
+                window.evaluate_js(f'window.updateMaximizeIcon?.({value})')
+        except Exception:
+            pass
+
     def on_shown():
         """窗口显示时应用 Win11 DWM 视觉增强"""
         try:
-            hwnd = None
-            if hasattr(window, 'native') and window.native:
-                hwnd = window.native.Handle.ToInt64()
-            elif hasattr(window, 'gui') and hasattr(window.gui, 'BrowserView'):
-                hwnd = window.gui.BrowserView.instances[window.uid].Handle.ToInt64()
-
+            hwnd = _get_native_hwnd(window)
             if hwnd:
                 _apply_dwm_attributes(hwnd, is_dark=False)
         except Exception:
@@ -448,6 +525,7 @@ def main():
         try:
             # 注入浏览器行为禁用 JS
             window.evaluate_js(_DISABLE_BROWSER_JS)
+            sync_maximize_icon()
         except Exception:
             pass
 
@@ -472,6 +550,8 @@ def main():
 
     window.events.shown += on_shown
     window.events.loaded += on_loaded
+    window.events.maximized += sync_maximize_icon
+    window.events.restored += sync_maximize_icon
     window.events.closing += on_closing
 
     # 6. 启动 pywebview 事件循环（阻塞，直到窗口关闭）

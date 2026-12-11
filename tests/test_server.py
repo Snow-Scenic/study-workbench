@@ -190,6 +190,28 @@ def test_http_quiz_injects_portable_state(tmp_path, monkeypatch, base_url):
     assert '便携题库' in html
 
 
+@pytest.mark.parametrize('internal', [False, True])
+def test_http_quiz_restores_bank_body_with_portable_progress(tmp_path, monkeypatch, base_url, internal):
+    import server
+
+    bank_dir = tmp_path / 'banks'
+    bank_dir.mkdir()
+    bank = _make_bank(bank_dir / 'demo-bank.json', '示例题库')
+    store = PortableStateStore(str(tmp_path / 'study_workbench_data.json'))
+    store.save_storage({'quiz_bankName': '示例题库', 'quiz_answeredIds': '["q1"]'})
+    monkeypatch.setattr(server, '_PORTABLE_STATE', store)
+    monkeypatch.setattr(server, 'EXTERNAL_BANKS_DIR', str(tmp_path / 'missing' if internal else bank_dir))
+    monkeypatch.setattr(server, 'INTERNAL_BANKS_DIR', str(bank_dir if internal else tmp_path / 'missing'))
+
+    status, body = get_status(base_url + '/quiz')
+    assert status == 200
+    bootstrap = body.decode('utf-8').split('window.__PORTABLE_STATE__ = ', 1)[1].split(';', 1)[0]
+    storage = json.loads(bootstrap)['storage']
+    assert json.loads(storage['quiz_questionBank']) == bank['categories']
+    assert json.loads(storage['quiz_answeredIds']) == ['q1']
+    assert 'quiz_questionBank' not in store.load_storage()
+
+
 # ---------- POST /api/banks/save（导入题库持久化） ----------
 
 def _post_json(url, payload):
@@ -287,21 +309,23 @@ def test_quiz_progress_row_in_header_not_bottom_bar(base_url):
     assert status == 200
     html = body.decode("utf-8")
     assert 'class="progress-row"' in html
-    header_end = html.find("</div>\n    <div class=\"section-tabs-row\"")
+    header_end = html.index('<div class="section-tabs-row"')
     assert header_end > -1
     header = html[:header_end]
     assert 'id="progressText"' in header
+    assert 'id="practiceCoverage"' in header
+    assert 'role="progressbar"' in header
     bar_start = html.find('<div class="bottom-bar"')
     assert bar_start > -1
     assert 'progressText' not in html[bar_start:]
 
 
-def test_quiz_bank_select_visible_on_first_paint(base_url):
-    """/quiz：题库选择层不得有行内 display:none，避免首帧闪现练习页空白壳"""
+def test_quiz_bank_selector_waits_for_startup_restore(base_url):
+    """/quiz：先恢复题库状态，选择层由启动路由在需要时打开。"""
     _, body = get_status(base_url + "/quiz")
     html = body.decode("utf-8")
     tag = [ln for ln in html.splitlines() if 'id="bankSelectScreen"' in ln]
-    assert tag and "display:none" not in tag[0].replace(" ", "")
+    assert tag and " hidden>" in tag[0]
 
 
 def test_components_css_modal_above_fullscreen_overlays(base_url):
@@ -324,11 +348,12 @@ def test_section_tab_animation_scoped_to_intro(base_url):
 
 
 def test_yuketang_idle_has_side_panel_and_css_remap(base_url):
-    """雨课堂 idle 态：获取配置参数+工作原理侧栏存在；动作容器必须存在"""
+    """独立课程页提供参数指引、分析结果和下一步操作。"""
     status, body = get_status(base_url + "/yuketang")
     assert status == 200
     html = body.decode("utf-8")
-    assert 'class="yk-side"' in html and "获取配置参数" in html and "工作原理" in html
+    assert 'class="yk-side"' in html and "参数填写指引" in html
+    assert 'id="scanRecent"' in html and 'id="execError"' in html
     assert "状态图例" not in html            # 图例与顶栏胶囊重复，已删除
     assert 'id="execActions"' in html        # 缺失曾导致控制台按钮永远渲染不出（JS 抛错）
     status, body = get_status(base_url + "/static/css/yuketang.css")
@@ -363,7 +388,7 @@ def test_yuketang_css_defines_dark_tokens_on_body(base_url):
     """雨课堂白底根因：body 渐变引用的 --yk-bg/--yk-bg2 必须在 body 自身可解析"""
     status, body = get_status(base_url + "/static/css/yuketang.css")
     css = body.decode("utf-8")
-    body_block = css.split("body {", 1)[1].split("}", 1)[0]
+    body_block = css.split("body.yuke-standalone {", 1)[1].split("}", 1)[0]
     assert "--yk-bg: #0b0f16" in body_block
     assert "--yk-bg2: #101724" in body_block
     assert "background-color:" in body_block   # 渐变再出问题也不许露白

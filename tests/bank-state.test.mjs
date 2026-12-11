@@ -44,6 +44,32 @@ function setup() {
 }
 const newBank = () => ({ fresh: { label: 'New', questions: [{ id: 'same', type: 'single', q: 'New?', opts: ['yes'], ans: 0 }] } });
 
+test('starting the shell sees restored bank and progress and respects the requested theme', () => {
+    const { c, store, elements } = setup();
+    store.set('quiz_questionBank', JSON.stringify(newBank()));
+    store.set('quiz_bankName', 'Restored');
+    store.set('quiz_answeredIds', '["same"]');
+    store.set('quiz_theme', 'light');
+    const listeners = {};
+    c.document.readyState = 'loading';
+    c.document.addEventListener = (name, run) => { listeners[name] = run; };
+    c.addEventListener = () => {};
+    c.location = { search: '?theme=dark' };
+    c.URLSearchParams = URLSearchParams;
+    c.setTheme = theme => { c.currentTheme = theme; };
+    let started = false;
+    c.AppShell = { init() {
+        started = true;
+        assert.equal(c.allQuestions[0].q, 'New?');
+        assert.equal(c.answeredIds.has('same'), true);
+        assert.equal(c.currentTheme, 'dark');
+    } };
+    vm.runInContext(readFileSync(new URL('../static/js/main.js', import.meta.url), 'utf8'), c);
+    listeners.DOMContentLoaded();
+    assert.equal(started, true);
+    assert.equal(elements.get('appTitle').textContent, 'Restored');
+});
+
 test('replacement clears old queue, classifications, coverage and answer state before saving', () => {
     const { c, store } = setup();
     c.applyValidatedBank(newBank(), 'replace');

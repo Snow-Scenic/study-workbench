@@ -3,7 +3,7 @@ import json
 import os
 import threading
 import http.server
-from urllib.parse import urlparse, unquote
+from urllib.parse import parse_qs, urlparse, unquote
 
 from config import BASE_DIR, TEMPLATE_DIR, STATIC_DIR, EXTERNAL_BANKS_DIR, INTERNAL_BANKS_DIR, RESOURCE_DIR
 from portable_state import PortableStateStore
@@ -113,8 +113,23 @@ class MyHandler(http.server.BaseHTTPRequestHandler):
         if filename in {'index.html', 'yuketang.html'}:
             # 在其他业务脚本执行前恢复便携状态，避免 WebView2 的 AppData
             # 存储位置影响 EXE 随文件夹迁移后的题库进度与偏好。
+            storage = _PORTABLE_STATE.load_storage()
+            if filename == 'index.html' and storage.get('quiz_bankName'):
+                # WebView2 每次启动使用新会话，需从外部或内置题库重建题库本体。
+                # 只注入本次页面，便携存档仍然仅保存进度和偏好。
+                for bank in _scan_question_banks():
+                    if bank['name'] != storage['quiz_bankName']:
+                        continue
+                    try:
+                        with open(_find_bank_file(bank['file']), 'r', encoding='utf-8') as handle:
+                            data = json.load(handle)
+                        if isinstance(data.get('categories'), dict):
+                            storage['quiz_questionBank'] = json.dumps(data['categories'], ensure_ascii=False)
+                    except (OSError, ValueError, TypeError):
+                        continue
+                    break
             bootstrap = json.dumps(
-                {'storage': _PORTABLE_STATE.load_storage()}, ensure_ascii=False
+                {'storage': storage}, ensure_ascii=False
             ).replace('<', '\\u003c').replace('>', '\\u003e').replace('&', '\\u0026')
             html = html.replace('{{PORTABLE_STATE_JSON}}', bootstrap)
         self.send_response(200)
@@ -149,7 +164,8 @@ class MyHandler(http.server.BaseHTTPRequestHandler):
 
         elif path == '/api/yuketang/status':
             try:
-                self._send_json(200, _YUKE_MANAGER.snapshot())
+                summary_only = parse_qs(parsed.query).get('summary') == ['1']
+                self._send_json(200, _YUKE_MANAGER.snapshot(summary_only=summary_only))
             except Exception as e:
                 self._send_json(500, {"ok": False, "error": str(e)})
 

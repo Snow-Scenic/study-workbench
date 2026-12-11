@@ -24,6 +24,7 @@ function setup({ store = new Map(), answeredMap = {}, questionStatus = {}, answe
         vm.runInContext(readFileSync(new URL(`../static/js/${file}`, import.meta.url), 'utf8'), c);
     }
     c.realUpdateStats = c.updateStats;
+    c.realUpdateProgressUI = c.updateProgressUI;
     c.updateStats = () => {};
     c.updateProgressUI = () => {};
     c.updateWrongCount = () => {};
@@ -115,6 +116,77 @@ test('L1: session stats key on result values, not id underscores', () => {
     assert.equal(c.sessionAnswered, 3);
     assert.equal(c.sessionWrong, 1);
     assert.equal(c.window.sessionAnswered, 3);
+});
+
+test('practice progress counts saved answers for this bank and review counts this round', () => {
+    const { c, elements } = setup({ answeredIds: ['math:1', 'removed'], answeredMap: { 'math:2_selected': [0] } });
+    const attrs = new Map();
+    c.document.getElementById('practiceProgress').setAttribute = (key, value) => attrs.set(key, value);
+    c.updateStats = c.realUpdateStats;
+    c.updateProgressUI = c.realUpdateProgressUI;
+
+    c.currentQuestionIndex = 1;
+    c.updateStats();
+    assert.equal(elements.get('practiceCoverage').textContent, '已答 1 / 2');
+    assert.equal(elements.get('progressFill').style.width, '50%');
+    assert.equal(attrs.get('aria-valuenow'), '1');
+
+    c.currentMode = 'review';
+    c.updateStats();
+    assert.equal(elements.get('practiceCoverage').textContent, '本轮已答 0 / 2');
+    assert.equal(elements.get('progressFill').style.width, '0%');
+    c.finishAnswer('math:1', true);
+    assert.equal(elements.get('practiceCoverage').textContent, '本轮已答 1 / 2');
+});
+
+test('the progress comet plays once for a new answer and skips restores and repeats', async () => {
+    const { c, elements } = setup();
+    c.document.getElementById('practiceProgress').setAttribute = () => {};
+    c.updateStats = c.realUpdateStats;
+    c.updateProgressUI = c.realUpdateProgressUI;
+    c.updateStats();
+
+    const effects = [];
+    const fill = elements.get('progressFill');
+    fill.animate = (frames, options) => {
+        effects.push({ frames, options });
+        return { finished: Promise.resolve(), cancel() {} };
+    };
+    c.finishAnswer('math:1', true);
+    c.updateStats();
+    c.finishAnswer('math:1', true);
+    assert.equal(effects.length, 1);
+    assert.equal(effects[0].options.duration, 280);
+
+    c.matchMedia = () => ({ matches: true });
+    c.finishAnswer('math:2', false);
+    assert.equal(effects.length, 1);
+    assert.equal(fill.style.width, '100%');
+});
+
+test('grading persists progress once without rewriting the question bank', () => {
+    const { c } = setup();
+    const writes = [];
+    c.localStorage.setItem = (key, value) => { writes.push([key, String(value)]); };
+    c.finishAnswer('math:1', false);
+    assert.equal(writes.filter(([key]) => key === 'quiz_answeredIds').length, 1);
+    assert.equal(writes.some(([key]) => key === 'quiz_questionBank'), false);
+    assert.deepEqual(JSON.parse(writes.find(([key]) => key === 'quiz_wrongRecords')[1]),
+        { 'math:1': { wrongCount: 1, consecutiveCorrect: 0 } });
+});
+
+test('detailed bank statistics render only in the active statistics view', () => {
+    const { c } = setup();
+    c.updateStats = c.realUpdateStats;
+    let route = 'practice';
+    let renders = 0;
+    c.AppShell.getCurrentView = () => route;
+    c.renderStatsTable = () => renders++;
+    c.finishAnswer('math:1', true);
+    assert.equal(renders, 0);
+    route = 'stats';
+    c.updateStats();
+    assert.equal(renders, 1);
 });
 
 test('L2: storage failure inside finishAnswer does not abort grading', () => {

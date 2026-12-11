@@ -7,6 +7,7 @@
  */
 function finishAnswer(qId, correct) {
     const am = window.answeredMap || (typeof answeredMap !== 'undefined' ? answeredMap : {});
+    const firstInRound = am[qId] !== 'correct' && am[qId] !== 'wrong';
     am[qId] = correct ? 'correct' : 'wrong';
     window.answeredMap = am;
     if (typeof answeredMap !== 'undefined') answeredMap = am;
@@ -22,7 +23,8 @@ function finishAnswer(qId, correct) {
     const stats = window.totalStats || (typeof totalStats !== 'undefined' ? totalStats : { totalAnswered: 0, totalCorrect: 0 });
 
     // totalAnswered：每个题目只计一次（跨会话按 answeredIds 去重）
-    if (!answeredIdsSet.has(qId)) {
+    const firstInBank = !answeredIdsSet.has(qId);
+    if (firstInBank) {
         answeredIdsSet.add(qId);
         window.answeredIds = answeredIdsSet;
         if (typeof answeredIds !== 'undefined') answeredIds = answeredIdsSet;
@@ -37,7 +39,6 @@ function finishAnswer(qId, correct) {
     }
     window.totalStats = stats;
     if (typeof totalStats !== 'undefined') totalStats = stats;
-    saveToLocalStorage();
 
     const wr = window.wrongRecords || (typeof wrongRecords !== 'undefined' ? wrongRecords : {});
     if (!correct) {
@@ -53,16 +54,13 @@ function finishAnswer(qId, correct) {
     window.wrongRecords = wr;
     if (typeof wrongRecords !== 'undefined') wrongRecords = wr;
 
-    saveToLocalStorage();
-    updateWrongCount();
-    updateStats();
+    saveToLocalStorage({ includeBank: false });
+    updateStats({ animateProgress: window.currentMode === 'review' ? firstInRound : firstInBank });
 }
 
 function updateWrongCount() {
     const recs = (typeof wrongRecords !== 'undefined' && wrongRecords) || window.wrongRecords || {};
     const count = Object.keys(recs).length;
-    const countEl = document.getElementById('totalWrongCount');
-    if (countEl) countEl.textContent = count;
     const canReview = count > 0 && ((typeof wrongReviewEnabled !== 'undefined' ? wrongReviewEnabled : window.wrongReviewEnabled) !== false);
     const isWrongTab = (typeof currentSection !== 'undefined' && currentSection === '__wrong__');
     const btnReview = document.getElementById('btnReview');
@@ -71,50 +69,59 @@ function updateWrongCount() {
     if (btnReset) btnReset.style.display = canReview ? 'inline-flex' : 'none';
 }
 
-function updateStats() {
+function updateStats({ animateProgress = false } = {}) {
     const map = (typeof answeredMap !== 'undefined' && answeredMap) || window.answeredMap || {};
     // L1：按结果值统计，而非用 ID 是否含下划线猜测（真实 ID 可能含下划线）。
     const RESULT_VALUES = new Set(['correct', 'wrong']);
-    let totalAnswered = 0, correctCount = 0, wrongThisSession = 0;
-    for (const [key, val] of Object.entries(map)) {
+    let totalAnswered = 0, wrongThisSession = 0;
+    for (const val of Object.values(map)) {
         if (!RESULT_VALUES.has(val)) continue; // 跳过 id_selected / id_chosen 等非结果缓存
         totalAnswered++;
-        if (val === 'correct') correctCount++;
-        else wrongThisSession++;
+        if (val === 'wrong') wrongThisSession++;
     }
     sessionAnswered = totalAnswered;
     sessionWrong = wrongThisSession;
     window.sessionAnswered = sessionAnswered;
     window.sessionWrong = sessionWrong;
 
-    const elSessionDone = document.getElementById('sessionDoneCount');
-    if (elSessionDone) elSessionDone.textContent = sessionAnswered;
-    const elSessionWrong = document.getElementById('sessionWrongCount');
-    if (elSessionWrong) elSessionWrong.textContent = sessionWrong;
-    const elTotalDone = document.getElementById('totalDoneCount');
-    if (elTotalDone) elTotalDone.textContent = (window.totalStats && window.totalStats.totalAnswered) || 0;
-    const elTotalWrong = document.getElementById('totalWrongCount');
-    const recs = (typeof wrongRecords !== 'undefined' && wrongRecords) || window.wrongRecords || {};
-    if (elTotalWrong) elTotalWrong.textContent = Object.keys(recs).length;
-    const elAccuracy = document.getElementById('accuracy');
-    if (elAccuracy) elAccuracy.textContent = totalAnswered > 0
-        ? Math.round((correctCount / totalAnswered) * 100) + '%' : '--';
-
-    // 联动更新首页继续学习卡片
+    // 只计入当前题库里仍然存在的题目，旧存档的失效 ID 不占进度。
     const allQs = (typeof allQuestions !== 'undefined' && allQuestions) || window.allQuestions || [];
     const ansIds = (typeof answeredIds !== 'undefined' && answeredIds) || window.answeredIds || new Set();
-    if (document.getElementById('homeProgressFill') && allQs.length > 0) {
-        const pct = Math.round((ansIds.size / allQs.length) * 100);
-        document.getElementById('homeProgressFill').style.width = pct + '%';
-        if (document.getElementById('homeProgressText')) {
-            document.getElementById('homeProgressText').textContent = `已完成 ${ansIds.size} / ${allQs.length} 题 (${pct}%)`;
-        }
-        if (document.getElementById('homeBankCount')) {
-            document.getElementById('homeBankCount').textContent = allQs.length + ' 题';
-        }
+    const bankAnswered = allQs.reduce((count, q) => count + Number(ansIds.has(q.id)), 0);
+    const reviewTotal = window.currentMode === 'review' ? window.practiceQuestions.length : 0;
+    if (typeof updateProgressUI === 'function') {
+        if (reviewTotal) updateProgressUI(totalAnswered, reviewTotal, true, animateProgress);
+        else updateProgressUI(bankAnswered, allQs.length, false, animateProgress);
     }
-    renderStatsTable();
+
+    updateHomeStudyTasks(bankAnswered, allQs.length);
+    if (window.AppShell?.getCurrentView?.() === 'stats') renderStatsTable();
     updateWrongCount();
+}
+
+function updateHomeStudyTasks(done, total) {
+    const ready = total > 0;
+    const remaining = total - done;
+    const wrongCount = Object.keys(window.wrongRecords || {}).length;
+    const content = {
+        homeBankName: ready ? window.currentBankName : '选择题库开始练习',
+        homePracticeAction: ready ? (remaining ? '继续练习' : '再练一轮') : '选择题库',
+        homeProgressText: ready
+            ? (remaining ? `还有 ${remaining} 道题未作答` : '这套题库已全部作答')
+            : '可从内置示例题开始，也可以导入自己的题库。',
+        homeBankCount: ready ? `已答 ${done} / ${total}` : '',
+        homeReviewDetail: wrongCount ? `${wrongCount} 道错题可复习` : '还没有收录错题',
+    };
+    for (const [id, text] of Object.entries(content)) {
+        const node = document.getElementById(id);
+        if (node && node.textContent !== text) node.textContent = text;
+    }
+    const row = document.getElementById('homeBankProgress');
+    if (row) row.hidden = !ready;
+    const fill = document.getElementById('homeProgressFill');
+    if (fill && typeof setQuizProgressFill === 'function') {
+        setQuizProgressFill(fill, ready ? Math.round(done / total * 100) : 0);
+    }
 }
 
 function getRemovalThreshold() {
@@ -276,9 +283,10 @@ function renderStatsTable() {
 function resetWrong() {
     wrongRecords = {};
     window.wrongRecords = wrongRecords;
+    if (typeof invalidateQuestionSidebar === 'function') invalidateQuestionSidebar();
     updateWrongCount();
     if (typeof renderSectionTabs === 'function') renderSectionTabs();
-    if (typeof saveToLocalStorage === 'function') saveToLocalStorage();
+    if (typeof saveToLocalStorage === 'function') saveToLocalStorage({ includeBank: false });
     if (typeof currentSection !== 'undefined' && currentSection === '__wrong__' && typeof switchSection === 'function') {
         switchSection('all');
     }
@@ -288,12 +296,17 @@ function resetWrong() {
 function cleanupWrongRecords() {
     const recs = (typeof wrongRecords !== 'undefined' && wrongRecords) || window.wrongRecords || {};
     const thresh = getRemovalThreshold();
+    let changed = false;
     for (const id in recs) {
         if (recs[id] && recs[id].consecutiveCorrect >= thresh) {
             delete recs[id];
+            changed = true;
         }
     }
-    if (typeof saveToLocalStorage === 'function') saveToLocalStorage();
+    if (changed) {
+        if (typeof invalidateQuestionSidebar === 'function') invalidateQuestionSidebar();
+        if (typeof saveToLocalStorage === 'function') saveToLocalStorage({ includeBank: false });
+    }
     updateWrongCount();
 }
 
@@ -308,7 +321,7 @@ function setThresholdValue(value) {
     if (bar && bar.value !== String(val)) bar.value = val;
     const modalInput = document.getElementById('thresholdInput');
     if (modalInput && modalInput.value !== String(val)) modalInput.value = val;
-    if (typeof saveToLocalStorage === 'function') saveToLocalStorage();
+    if (typeof saveToLocalStorage === 'function') saveToLocalStorage({ includeBank: false });
     return val;
 }
 
@@ -431,6 +444,7 @@ function startFilteredReview() {
     practiceQuestions = shuffleArray(practiceQuestions);
     const btnStart = document.getElementById('btnStart');
     if (btnStart) btnStart.style.display = 'none';
+    updateStats();
     renderCurrentQuestion();
     // M8：队列渲染在 view-practice 的容器里，必须切回练习视图，否则停留在复习说明页。
     if (window.AppShell && typeof window.AppShell.navigate === 'function') window.AppShell.navigate('practice');

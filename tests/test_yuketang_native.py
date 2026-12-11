@@ -78,3 +78,33 @@ def test_course_request_retries_platform_fallback_and_keeps_safe_diagnostic():
     assert client.get_course_chapters('classroom-1', 'sign')["success"] is True
     assert [call[1]["headers"]["xtbz"] for call in client.session.calls] == ["ykt", "cloud"]
     assert client.last_course_error == ""
+
+
+def _watch_start(progress):
+    """用给定平台进度驱动 smart_watch_video，返回实际续播起点。"""
+    client = make_client()
+    client.video_params = {"duration": 600}
+    client.get_current_progress_info = lambda: progress
+    captured = {}
+    client.simulate_video_watching = lambda **kw: captured.update(kw) or True
+    client.smart_watch_video()
+    return captured["start_position"]
+
+
+def test_resume_uses_first_unwatched_point_not_playhead():
+    """播放头停在片尾但覆盖率低时，必须从缺口重来，不能在片尾空转。"""
+    start = _watch_start({"rate": 0.06, "completed": False,
+                          "last_point": 600.0, "resume_point": 1.0,
+                          "duration": 600})
+    assert start == 1.0
+
+
+def test_resume_falls_back_to_playhead_without_resume_point():
+    assert _watch_start({"rate": 0.3, "completed": False,
+                         "last_point": 200.0, "duration": 600}) == 190.0
+
+
+def test_resume_at_tail_without_gap_restarts_from_zero():
+    assert _watch_start({"rate": 0.6, "completed": False,
+                         "last_point": 599.0, "resume_point": 599.0,
+                         "duration": 600}) == 0.0

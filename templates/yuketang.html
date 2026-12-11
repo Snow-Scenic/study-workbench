@@ -26,43 +26,62 @@
 function toggleTheme() {
     var cur = document.documentElement.getAttribute('data-theme') || 'light';
     var next = cur === 'dark' ? 'light' : 'dark';
-    document.documentElement.setAttribute('data-theme', next);
-    localStorage.setItem('quiz_theme', next);
-    if (window.renderIcons) window.renderIcons();
+    var root = document.documentElement;
+    var apply = function () {
+        root.setAttribute('data-theme', next);
+        localStorage.setItem('quiz_theme', next);
+        if (window.renderIcons) window.renderIcons();
+    };
+    var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduceMotion || typeof document.startViewTransition !== 'function') {
+        apply();
+        return;
+    }
+    var source = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
+    var rect = source && source.getBoundingClientRect ? source.getBoundingClientRect() : null;
+    var x = rect && rect.width ? rect.left + rect.width / 2 : window.innerWidth / 2;
+    var y = rect && rect.height ? rect.top + rect.height / 2 : window.innerHeight / 2;
+    var radius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+    root.style.setProperty('--theme-origin-x', Math.round(x) + 'px');
+    root.style.setProperty('--theme-origin-y', Math.round(y) + 'px');
+    root.style.setProperty('--theme-reveal-radius', Math.ceil(radius) + 'px');
+    root.classList.add('theme-transitioning');
+    var transition = document.startViewTransition(apply);
+    transition.finished.catch(function () {}).finally(function () {
+        root.classList.remove('theme-transitioning');
+        root.style.removeProperty('--theme-origin-x');
+        root.style.removeProperty('--theme-origin-y');
+        root.style.removeProperty('--theme-reveal-radius');
+    });
 }
 </script>
 </head>
-<body data-view="idle">
+<body class="yuke-standalone" data-view="idle">
 <div class="yk-app">
 
-  <!-- ===== 顶部 HUD ===== -->
-  <header class="yk-hud">
-    <div class="hud-left">
+  <!-- ===== 顶部任务状态 ===== -->
+  <header class="yk-command-bar yk-command-bar-standalone">
+    <div class="yk-command-tools">
       <button class="btn btn-outline btn-sm" onclick="location.href='/#home'"><span data-icon="home"></span> 返回工作台</button>
-      <span class="yk-seal">雨</span>
-      <span class="hud-title">雨课堂 · 刷课控制台<br><em>YUKETANG CONSOLE</em></span>
-      <span class="state-badge" id="stateBadge"><i class="dot"></i><b id="stateText">空闲</b></span>
-    </div>
-    <div class="hud-chips" id="hudChips">
-      <span class="chip"><b id="stTotal">0</b><i>任务总数</i></span>
-      <span class="chip ok"><b id="stDone">0</b><i>已完成</i></span>
-      <span class="chip warn"><b id="stActive">0</b><i>进行中</i></span>
-      <span class="chip"><b id="stQueued">0</b><i>排队中</i></span>
-      <span class="chip bad"><b id="stFailed">0</b><i>失败</i></span>
-    </div>
-    <div class="hud-right">
-      <span class="mock-badge" id="mockBadge">长江雨课堂 · changjiang.yuketang.cn</span>
       <button class="btn btn-outline btn-sm" onclick="toggleTheme()" title="切换深浅主题">
         <span data-icon="sun"></span>
       </button>
+    </div>
+    <div class="yk-command-identity">
+      <span class="yk-seal">雨</span>
+      <div><h2>雨课堂</h2></div>
+    </div>
+    <div class="yk-command-context">
+      <span class="mock-badge" id="mockBadge">长江雨课堂</span>
+      <span class="state-badge" id="stateBadge"><i class="dot"></i><b id="stateText" role="status">待配置</b></span>
     </div>
   </header>
 
   <!-- ===== 配置面板（idle 主视觉）===== -->
   <section class="yk-config" id="configPanel">
     <div class="cfg-card">
-      <h2>课程接入参数</h2>
-      <p class="muted">真实模式连接所选雨课堂平台；认证字段默认只存内存。填入「演示参数」可离线体验全流程。</p>
+      <h2>配置课程</h2>
+      <p class="muted">选择平台并填入课程参数。也可以载入演示参数，离线试用。</p>
       <div class="cfg-grid cfg-auth">
         <label>平台<select id="f_platform_host" onchange="updatePlatformGuide()"><option value="changjiang.yuketang.cn">长江雨课堂</option><option value="njauyjs.yuketang.cn">南京农业大学雨课堂</option></select></label>
         <label>课堂 ID<input id="f_classroom_id" placeholder="如 12345678"></label>
@@ -73,7 +92,7 @@ function toggleTheme() {
       </div>
       <label class="cfg-credential-option"><input type="checkbox" id="f_remember_auth"><span><b>记住登录凭据</b><small>将课堂与 Cookie 参数明文写入程序同目录的 study_workbench_data.json；仅建议在个人电脑开启。</small></span></label>
       <details class="run-params">
-        <summary>运行参数（对应原脚本 .env 配置）</summary>
+        <summary>高级运行参数</summary>
         <div class="cfg-grid">
           <label>视频倍速<input id="f_video_speed" value="1.5"></label>
           <label>心跳间隔（秒）<input id="f_heartbeat_interval" value="5"></label>
@@ -89,13 +108,13 @@ function toggleTheme() {
         </div>
       </details>
       <div class="cfg-actions">
-        <button class="btn btn-outline" onclick="fillDemoParams()">◈ 一键填入演示参数</button>
-        <button class="btn btn-primary yk-btn-lg" id="btnAnalyze" onclick="doAnalyze()">◈ 分析课程结构</button>
+        <button class="btn btn-outline" onclick="fillDemoParams()">填入演示参数</button>
+        <button class="btn btn-primary yk-btn-lg" id="btnAnalyze" onclick="doAnalyze()">分析课程</button>
       </div>
-      <p class="err" id="cfgError"></p>
+      <p class="err" id="cfgError" role="status"></p>
     </div>
 
-    <!-- 侧栏：获取配置参数 + 工作原理（文案对齐上游 yuketang 文档，紧凑单屏版） -->
+    <!-- 平台参数填写指引 -->
     <aside class="yk-side">
       <div class="side-card">
         <h4>获取配置参数</h4>
@@ -105,61 +124,60 @@ function toggleTheme() {
         </ol>
         <p class="g-tip" id="guideTip">uv_id 即「学校 ID」；三个值分别填入左侧对应输入框</p>
       </div>
-      <div class="side-card">
-        <h4>工作原理</h4>
-        <ul class="g-flow">
-          <li><b>课程分析</b>遍历章节，识别视频与图文</li>
-          <li><b>任务筛选</b>提取未完成的 leaf 节点</li>
-          <li><b>视频模拟</b>播放事件序列＋定时心跳</li>
-          <li><b>图文打卡</b>阅读停留后确认已读</li>
-          <li><b>进度同步</b>实时状态、断点续看</li>
-        </ul>
-      </div>
-      <div class="side-card demo-note">
-        双模式：演示参数＝离线体验；真实参数＝连接所选平台。
-      </div>
     </aside>
   </section>
 
   <!-- ===== 扫描视图（analyzing）===== -->
   <section class="yk-scanning" id="scanPanel" hidden>
-    <div class="scan-core">
-      <div class="scan-ring"><div class="scan-sweep"></div><div class="scan-core-dot"></div></div>
-      <h2>正在扫描课程</h2>
-      <p class="scan-phase" id="scanPhase">正在获取课程数据</p>
-      <p class="scan-count">已发现 <b id="discovered">0</b> 个任务</p>
-    </div>
+      <div class="scan-core">
+          <header class="scan-heading">
+              <div><h2>正在分析课程</h2><p class="scan-phase" id="scanPhase">正在读取课程章节</p></div>
+              <div class="scan-count"><b id="discovered">0</b><span>已发现任务</span></div>
+          </header>
+          <div class="scan-track" aria-hidden="true"><i></i></div>
+          <ul class="scan-events" id="scanRecent" aria-label="最近发现的任务" hidden></ul>
+      </div>
   </section>
 
   <!-- ===== 主控台：Timeline + Execution Core ===== -->
-  <main class="yk-console" id="consolePanel" hidden>
-    <aside class="yk-timeline-wrap panel">
-      <h3>课程时间线</h3>
-      <ol class="timeline" id="timeline"></ol>
-    </aside>
-    <section class="yk-exec">
-      <div class="exec-current panel">
-        <h4>当前任务</h4>
+  <section class="yk-console" id="consolePanel" aria-label="课程任务" hidden>
+    <section class="yk-exec panel">
+      <header class="yk-run-heading">
+        <h3>课程进度</h3>
+        <b class="yk-run-state" id="runPanelState">待启动</b>
+      </header>
+      <div class="yk-run-progress">
+          <div class="yk-run-progress-label"><span>已处理任务</span><strong><b id="runProgressDone">0</b> / <span id="runProgressTotal">0</span></strong></div>
+        <div class="yk-run-progress-track"><i id="runProgressBar"></i></div>
+        <div class="yk-run-breakdown" id="runProgressBreakdown" aria-live="polite"></div>
+      </div>
+      <div class="exec-current" id="execCurrent">
+        <h4 id="currentTaskTitle">当前任务</h4>
         <div id="curBody"><p class="muted">暂无执行中的任务</p></div>
       </div>
-      <div class="exec-workers panel">
+      <div class="exec-workers" id="execWorkers">
         <h4>执行线程</h4>
         <div id="workersBox"><p class="muted">空闲 · 无执行线程</p></div>
       </div>
-      <div class="terminal-banner" id="terminalBanner" hidden></div>
+      <div class="terminal-banner" id="terminalBanner" role="status" hidden></div>
+      <p class="exec-error" id="execError" role="status" hidden></p>
       <div class="exec-actions" id="execActions"></div>
     </section>
-  </main>
-
-  <!-- ===== 底部：迷你终端（实时日志，最新最深、越旧越淡）===== -->
-  <footer class="yk-logs">
-    <div class="term">
-      <div class="term-head">
-        <span class="term-dot"></span><span class="term-dot"></span><span class="term-dot"></span>
-        <b>系统日志</b><i id="logCount">0 条</i>
+    <aside class="yk-timeline-wrap panel">
+      <div class="yk-panel-heading">
+        <h3>课程时间线</h3>
+        <small id="timelineCount">0 项</small>
       </div>
-      <pre class="term-body mono" id="logTail"></pre>
-    </div>
+      <ol class="timeline" id="timeline" tabindex="0" aria-label="课程时间线"></ol>
+    </aside>
+  </section>
+
+  <!-- ===== 底部：按需展开的运行日志 ===== -->
+  <footer class="yk-logs">
+    <details class="term yk-log-disclosure">
+      <summary class="term-head"><span data-icon="terminal"></span><b>运行日志</b><i id="logCount">0 条</i><span class="yk-log-chevron" aria-hidden="true"></span></summary>
+      <div class="yk-log-content"><pre class="term-body mono" id="logTail"></pre></div>
+    </details>
   </footer>
 </div>
 <script src="/static/js/icons.js?v=2.0"></script>
