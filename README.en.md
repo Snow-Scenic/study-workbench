@@ -2,90 +2,60 @@
 
 [简体中文](README.md) · **English**
 
-A Windows desktop tool centered on Yuketang course-progress management. It has been verified with real-account access to Changjiang Yuketang and Nanjing Agricultural University Yuketang for course analysis, task inspection, and progress execution. Local question-bank practice, mistake review, and statistics are included as companion features.
+A local Windows study tool with question-bank practice, mistake review, statistics, and a Yuketang course console. Question banks, progress, and settings are stored on your computer by default.
 
-> **Verified real-access platforms: Changjiang Yuketang and Nanjing Agricultural University Yuketang.** Select the platform that matches your account in the application. The required parameters and where to obtain cookies differ between the platforms; follow the platform-specific guidance in the interface.
-
-The EXE includes a public sample bank with seven questions covering all six supported question types. Select it under Question Bank to begin practicing.
+> This is the first public preview. Features and interface may still change.
 
 ![Yuketang course console configuration](docs/screenshots/yuketang-config.png)
 
-## Highlights
+## Features
 
-| Feature | What it does |
-| --- | --- |
-| Yuketang course console | Verified for real-account access to Changjiang Yuketang and Nanjing Agricultural University Yuketang; provides course analysis, task progress, logs, and an offline demonstration flow. |
-| Question practice | Supports single-choice, multiple-choice, true/false, English single-choice, and matching questions. |
-| Mistake review | Saves incorrect answers locally for focused review and retry. |
-| Statistics | Shows accuracy, practice volume, and recent learning activity. |
-| Local persistence | Keeps imported question banks, practice history, and preferences beside the application. |
+- **Question practice**: single-choice, multiple-choice, true/false, English single-choice, and matching questions, with explanations and keyboard input.
+- **Mistake review**: saves incorrect answers locally, lets you review by range, and removes a question after a run of correct answers.
+- **Statistics**: shows coverage, accuracy, mastery by question type, and mistake distribution.
+- **Yuketang course console**: analyzes course chapters, lists tasks, and runs video and reading tasks. Supports Changjiang Yuketang and Nanjing Agricultural University Yuketang, with an offline demo mode.
 
-## Quick start
+## Download and run
 
-### Windows EXE — recommended
+Download `StudyWorkbench.Desktop.v1.3.2.exe` from [Releases](../../releases), place it in a separate writable folder, and run it.
 
-Download the latest `StudyWorkbench.Desktop.*.exe` from [Releases](../../releases), then double-click it.
+- Python is not required. Microsoft Edge WebView2 Runtime is needed (Windows 10/11 usually includes it).
+- On first launch it creates `study_workbench_data.json` beside the EXE. Imported question banks are saved in `question_banks\` in the same folder.
+- The EXE is unsigned, so Windows may show a SmartScreen prompt.
 
-- It opens the application directly, without a command window.
-- Python, Node.js, and a development environment are not required.
-- On first launch, it creates `study_workbench_data.json` beside the EXE for progress. Imported question banks are saved in `question_banks\` beside it.
-- Move or back up the EXE together with those files to retain your study history.
+## Usage
 
-### Use the Yuketang course console
+### Question practice
 
-1. Open **Course Console** and choose either **Changjiang Yuketang** or **Nanjing Agricultural University Yuketang** in the platform selector.
-2. Follow the platform-specific panel to provide course parameters from the course page and browser cookies. Do not mix parameters from the two platforms.
-3. Select **Analyze course structure**, review the detected tasks, then start execution. Task status and logs are displayed in the console.
+Open **Question Bank**, select the built-in sample bank, or click **Import** to load a UTF-8 JSON file. See [`examples/demo-bank.json`](examples/demo-bank.json) for the format.
 
-> Demo classroom IDs such as `demo*`, `111`, `test`, and `000` only run the offline simulation. Use real course parameters to connect to a real course. Only operate courses you are authorized to access and comply with school and platform rules.
+Supported question types: `single`, `multi`, `judge`, `TF`, `en_single`, and `matching`. Question `id` values must be unique within a bank. Optional fields `analysis`, `memo`, and `q_trans` hold the explanation, short note, and translation.
 
-> The default run profile is **3 concurrent workers + 2x playback speed + 5 s heartbeat** (verified as a combination). Adjust it under advanced run parameters when needed.
+### Yuketang course console
 
-### Run from source
+1. Open **Course Console** and choose the platform for your account.
+2. Enter the classroom ID, SIGN, and the `csrftoken`, `sessionid`, and `uv_id` values from your browser cookies.
+3. Click **Analyze course structure**, review the detected tasks, then start execution. Progress and logs appear in the console.
+
+Default run settings are 3 concurrent workers, 2x playback speed, and a 5-second heartbeat. You can change them under advanced run parameters. Classroom IDs such as `demo*`, `111`, `test`, and `000` only run the offline demo.
+
+The course console is based on the request logic of [Gary-666/yuketang](https://github.com/Gary-666/yuketang). The client code is included in this project.
+
+## Data and privacy
+
+- Cookies, session IDs, and other authentication fields are not saved by default; they are used only during the current run.
+- If you tick **Remember sign-in credentials**, the authentication fields are written in plain text to `study_workbench_data.json`. Use this only on a personal computer, and do not commit, share, or upload that file.
+- `study_workbench_data.json`, `question_banks/`, `temp/`, `*.har`, and logs are excluded by `.gitignore`. The release EXE includes only public interface assets and the `examples/demo-bank.json` sample bank.
+- Authentication fields are sent only to the selected Yuketang platform. Only use courses you are allowed to access, and keep cookies, session IDs, and course information out of issues, logs, and screenshots.
+
+## Run from source
 
 ```powershell
 python -m pip install -r requirements.txt
 .\run_desktop.bat
 ```
 
-The desktop interface requires Microsoft Edge WebView2 Runtime, which is normally included with current Windows installations.
-
-## Companion feature: import a question bank
-
-Use **Question Bank → Import** in the application and select a JSON file. A minimal item looks like this:
-
-```json
-{
-  "meta": { "name": "My bank", "version": "1.0" },
-  "categories": {
-    "chapter-1": { "label": "Chapter 1", "questions": [] }
-  }
-}
-```
-
-Start with the public [example question bank](examples/demo-bank.json), which covers the supported question types and can be copied as a template.
-
-## Question practice
-
-![Question practice](docs/screenshots/quiz-practice.png)
-
-## Local data and privacy
-
-All study data is stored locally by default. The desktop build writes `study_workbench_data.json` and `question_banks\` beside the EXE.
-
-If you use the course console, its parameters are only used to connect to the course platform you choose. Do not share cookies, session IDs, imported question banks, or private course information in issues, screenshots, or commits. `study_workbench_data.json`, `question_banks/`, `temp/`, and `*.har` are excluded from Git; the release EXE bundles only public UI assets and the `examples/demo-bank.json` sample bank.
-
-## Course console attribution
-
-The Yuketang integration is based on the request flow and platform adaptation ideas from [Gary-666/yuketang](https://github.com/Gary-666/yuketang). Follow the upstream project's license and applicable platform rules when using that integration.
-
-Demo classroom IDs (such as `demo*`, `111`, `test`, and `000`) always use the offline simulation and make no real requests. Other classroom IDs connect with the supplied real-account parameters only to the selected supported platform.
-
-## Development notes and known limitations
-
-This project was developed and iterated with **Vibe Coding** assistance. Automated tests are included, but compatibility differences across Windows, WebView2, networks, and course-platform APIs may still cause functional or visual bugs.
-
-When reporting an issue, include reproduction steps, application version, Windows version, and a screenshot with credentials removed in [Issues](../../issues). Never upload cookies, session IDs, question banks, or personal course data.
+You can also run [启动学习工作台(无黑框).vbs](启动学习工作台(无黑框).vbs). The launcher picks Python in this order: `STUDY_WORKBENCH_PYTHON` → `desktop-python.txt` → `.venv\Scripts\python.exe` → PATH. `run_desktop.bat --check` only checks the interpreter and dependencies.
 
 ## Build a release EXE
 
@@ -94,21 +64,28 @@ python -m pip install pyinstaller
 .\build.bat
 ```
 
-The script creates `dist\StudyWorkbench.Desktop.v1.3.2.exe`, a windowed, portable EXE with the sample bank included. You can share this single file. Run it from a new writable folder before publishing, and follow the [release checklist](docs/RELEASE.md).
+The output is `dist\StudyWorkbench.Desktop.v1.3.2.exe`. Before publishing, verify it in a separate writable folder as described in the [release checklist](docs/RELEASE.md).
 
 ## Project layout
 
 ```text
-desktop_app.py              Desktop entry point
-templates/                  Application interface
-static/                     Styles and browser-side scripts
-yuketang_adapter.py         Course-platform adapter
-yuketang_native.py          Native course-platform client
-tests/                      Automated tests
-docs/                       Documentation and screenshots
-build.bat                    Windows release build script
+├── desktop_app.py          # Windows desktop entry (pywebview + WebView2)
+├── server.py               # Local HTTP server and API
+├── portable_state.py       # Local state beside the EXE
+├── yuketang_core.py        # Task state and demo core
+├── yuketang_adapter.py     # Course platform adapter
+├── yuketang_native.py      # Built-in course HTTP client
+├── templates/              # Workbench and course console pages
+├── static/                 # Styles and browser scripts
+├── examples/               # Public sample question bank
+├── tests/                  # Automated tests
+└── docs/                   # Screenshots and release notes
 ```
+
+## Notes
+
+This project was developed with AI assistance. Automated tests are included, but compatibility issues may still occur across Windows, WebView2, and network environments. When reporting a problem, describe the steps to reproduce it, the application version, and the Windows version in [Issues](../../issues), with a screenshot that contains no private information.
 
 ## License
 
-See [LICENSE](LICENSE).
+Released under the [MIT License](LICENSE). You are responsible for the source and permissions of any imported question banks, course materials, and account data.

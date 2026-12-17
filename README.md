@@ -2,108 +2,69 @@
 
 **简体中文** · [English](README.en.md)
 
-面向雨课堂课程进度管理的 Windows 桌面工具。已验证可使用真实账号接入「长江雨课堂」与「南京农业大学雨课堂」，完成课程结构分析、任务查看与进度执行；另附带本地题库练习、错题复习和统计功能。
+一个面向 Windows 的本地学习工具，包含题库练习、错题复习、数据统计和雨课堂课程控制台。题库、进度和设置默认保存在本机。
 
-> **真实接入平台：长江雨课堂、南京农业大学雨课堂。** 请在程序中选择与你账号所属平台一致的选项；两个平台的参数与 Cookie 获取位置不同，以页面内提示为准。
+> 当前为首次公开预览版，功能和界面可能继续调整。
 
-![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
-![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D4?logo=windows&logoColor=white)
-![License](https://img.shields.io/badge/License-MIT-2ea44f)
+![雨课堂课程控制台](docs/screenshots/yuketang-config.png)
 
-![雨课堂课程控制台参数配置](docs/screenshots/yuketang-config.png)
+## 功能
 
-## 功能一览
+- **题库练习**：支持单选、多选、判断、英语单选和匹配题，提供解析和键盘作答。
+- **错题复习**：记录错题次数，按范围筛选；连续答对后自动移出。
+- **数据统计**：查看覆盖率、正确率、题型掌握度和错题分布。
+- **雨课堂课程控制台**：分析课程章节、查看任务列表并执行视频和图文任务，支持长江雨课堂和南京农业大学雨课堂，内置离线演示模式。
 
-| 模块 | 能力 |
-| --- | --- |
-| 雨课堂课程控制台 | 已验证真实接入长江雨课堂、南京农业大学雨课堂；课程结构分析、任务时间线、进度状态与本地日志；支持离线演示 |
-| 题库练习 | 单选、多选、判断、英语单选、匹配题；键盘作答与解析面板 |
-| 错题复习 | 自动累计错误次数，按范围筛选；连续答对后可自动移出 |
-| 数据统计 | 覆盖率、正确率、题型掌握度与错题分布 |
-| 本地存档 | 导入题库、做题记录、界面偏好和运行参数可在下次启动恢复 |
+## 下载与运行
 
-## 快速开始
+从 [Releases](../../releases) 下载 `StudyWorkbench.Desktop.v1.3.2.exe`，放到可写的单独目录后双击运行。
 
-### Windows EXE（推荐）
+- 不需要安装 Python；系统需要 Microsoft Edge WebView2 Runtime（Windows 10/11 通常已自带）。
+- 首次启动会在 EXE 同目录创建 `study_workbench_data.json`，导入的题库保存在同目录 `question_banks\`。
+- EXE 未签名，Windows 可能显示 SmartScreen 提示。
 
-从 [Releases](../../releases) 下载 `StudyWorkbench.Desktop.v1.3.2.exe`，放到单独的可写目录后双击运行。
+## 使用说明
 
-- 只显示应用窗口，不会出现命令行黑框
-- 无需安装 Python；需要 Microsoft Edge WebView2 Runtime（Windows 10/11 通常已包含）
-- EXE 内置「示例题库」，包含 7 道题、覆盖全部 6 种题型；打开「题库管理」选择后即可练习，无需另发题库文件
-- 首次启动会在 EXE 同目录创建 `study_workbench_data.json` 保存进度；自行导入的题库保存在同目录 `question_banks\`
-- EXE 未签名时，Windows 可能显示 SmartScreen 提示；请仅从可信 Release 下载并核对校验值
+### 题库练习
 
-> 不要在压缩包内或 `C:\Program Files\` 下直接运行；这类目录可能无法创建本地数据文件。
+打开「题库管理」，选择内置的「示例题库」，或点击「导入题库」加载 UTF-8 JSON 文件。示例格式见 [`examples/demo-bank.json`](examples/demo-bank.json)。
 
-### 使用雨课堂课程控制台
+支持的题型：`single`、`multi`、`judge`、`TF`、`en_single`、`matching`。题目 `id` 需在题库内唯一；可选字段 `analysis`、`memo`、`q_trans` 分别用于解析、速记和翻译。
 
-1. 打开应用中的「课程控制台」，在「平台」中选择「长江雨课堂」或「南京农业大学雨课堂」。
-2. 按右侧的对应平台提示，从课程页面和浏览器 Cookie 中填写课程参数；两个平台的填写内容不能混用。
-3. 点击「分析课程结构」，确认课程任务后再开始执行。任务状态和运行日志会显示在控制台内。
+### 雨课堂课程控制台
 
-> `demo*`、`111`、`test`、`000` 等演示课堂 ID 只会执行离线模拟；要连接真实课程，请填写实际课程参数。请仅操作自己有权限访问的课程，并遵守学校和平台规则。
+1. 打开「课程控制台」，选择账号对应的平台。
+2. 按页面提示填写课堂 ID、SIGN，以及 Cookie 中的 `csrftoken`、`sessionid`、`uv_id`。
+3. 点击「分析课程结构」，确认任务后开始执行。进度和日志会显示在控制台内。
 
-> 默认运行参数为 **3 路并发 + 2x 倍速 + 5 秒心跳**（已按该组合验证）；需要调整时打开「高级运行参数」。
+默认运行参数为 3 路并发、2x 倍速、5 秒心跳，可在「高级运行参数」中调整。`demo*`、`111`、`test`、`000` 等课堂 ID 只运行离线演示。
 
-### 源码运行
+课程控制台的请求逻辑参考 [Gary-666/yuketang](https://github.com/Gary-666/yuketang)，相关客户端代码已包含在本项目中。
+
+## 数据与隐私
+
+- 默认不保存 Cookie、会话 ID 等认证字段，仅在当前运行中使用。
+- 勾选「记住登录凭据」后，认证字段会以明文写入 `study_workbench_data.json`。建议只在个人电脑上开启，并且不要提交、分享或上传该文件。
+- `study_workbench_data.json`、`question_banks/`、`temp/`、`*.har` 和日志均已由 `.gitignore` 排除；发布用的 EXE 只包含公开界面资源和 `examples/demo-bank.json` 示例题库。
+- 认证信息只会发送到所选的雨课堂平台。请只操作自己有权访问的课程；在 Issue、日志或截图中不要包含 Cookie、会话 ID 或课程信息。
+
+## 从源码运行
 
 ```powershell
 python -m pip install -r requirements.txt
 run_desktop.bat
 ```
 
-也可以双击 [启动学习工作台(无黑框).vbs](启动学习工作台(无黑框).vbs)。启动器按以下顺序选择 Python：`STUDY_WORKBENCH_PYTHON` → `desktop-python.txt` → `.venv\Scripts\python.exe` → PATH。使用 `run_desktop.bat --check` 可只检查解释器和依赖。
+也可以双击 [启动学习工作台(无黑框).vbs](启动学习工作台(无黑框).vbs)。启动器按 `STUDY_WORKBENCH_PYTHON` → `desktop-python.txt` → `.venv\Scripts\python.exe` → PATH 的顺序选择 Python；使用 `run_desktop.bat --check` 可以只检查解释器和依赖。
 
-## 附加功能：导入题库
-
-1. 打开「题库管理」，点击「导入题库」并选择 UTF-8 JSON 文件。
-2. 程序会将题库副本保存至 `question_banks\`；下次启动无需重复导入。
-3. EXE 已内置「示例题库」；源码示例见 [`examples/demo-bank.json`](examples/demo-bank.json)，可复制后改成自己的题库。
-
-```json
-{
-  "meta": { "name": "我的题库", "version": "1.0" },
-  "categories": {
-    "chapter-1": { "label": "第一章", "questions": [] }
-  }
-}
-```
-
-支持的 `type`：`single`、`multi`、`judge`、`TF`、`en_single`、`matching`。每题 `id` 必须全库唯一；可选字段 `analysis`、`memo`、`q_trans` 分别用于解析、速记和翻译。
-
-## 题库练习界面
-
-![作答与解析界面](docs/screenshots/quiz-practice.png)
-
-## 本地数据与隐私
-
-- 默认不保存 Cookie、会话 ID 等认证字段；它们只在当前运行中使用。
-- 只有手动勾选「记住登录凭据」后，认证字段才会以明文写入 `study_workbench_data.json`。仅应在受保护的个人电脑启用，切勿提交、分享或上传该文件。
-- `question_banks/`、`study_workbench_data.json`、`temp/`、`*.har`、日志、构建产物和本机 Python 配置均被 `.gitignore` 排除；发布用的 EXE 仅打包公开界面资源和 `examples/demo-bank.json` 示例题库。
-
-## 课程控制台说明
-
-课程控制台改造自 [Gary-666/yuketang](https://github.com/Gary-666/yuketang) 的命令行项目，并在本项目中内置运行所需的客户端逻辑；源码运行和 Release EXE 都不需要额外下载 `main.py` 或配置 `.env`。
-
-- 演示课堂 ID（如 `demo*`、`111`、`test`、`000`）始终走离线模拟，不会发起真实请求。
-- 非演示课堂会按所选平台以真实账号参数连接；认证信息只会发往这两个受支持的平台。
-- 请自行确认拥有课程访问权限，并遵守学校和平台规则。请勿在截图、Issue 或日志中公开 Cookie。
-
-## 开发说明与已知限制
-
-本项目使用 **Vibe Coding** 辅助开发与迭代。虽然已包含自动化测试，但不同 Windows、WebView2、网络环境及课程平台接口可能存在兼容问题，也仍可能出现功能或界面 Bug。
-
-遇到问题时，建议在 [Issues](../../issues) 中说明复现步骤、应用版本、系统版本和不含凭据的错误截图；请不要上传 Cookie、会话 ID、题库或个人课程信息。
-
-## 开发与发布
+## 构建发布版
 
 ```powershell
 python -m pip install pyinstaller
 build.bat
 ```
 
-产物为 `dist\StudyWorkbench.Desktop.v1.3.2.exe`，可直接发送这一个文件。发布前请按 [Release 发布清单](docs/RELEASE.md) 在独立可写目录中验证 EXE 和内置示例题库。
+产物为 `dist\StudyWorkbench.Desktop.v1.3.2.exe`。发布前请按 [Release 清单](docs/RELEASE.md) 在独立可写目录中验证。
 
 ## 项目结构
 
@@ -116,11 +77,15 @@ build.bat
 ├── yuketang_native.py      # 内置课程 HTTP 客户端
 ├── templates/              # 题库工作台与课程控制台页面
 ├── static/                 # 样式与前端交互脚本
-├── examples/               # 公开演示题库
+├── examples/               # 公开示例题库
 ├── tests/                  # 回归测试
 └── docs/                   # 截图与 Release 说明
 ```
 
+## 说明
+
+本项目使用 AI 辅助开发。虽然包含自动化测试，不同 Windows、WebView2 和网络环境下仍可能出现兼容问题。反馈问题时，请在 [Issues](../../issues) 中说明复现步骤、应用版本和系统版本，并附上脱敏截图。
+
 ## 许可证
 
-本项目基于 [MIT License](LICENSE) 发布。导入的题库、课程资料及账号数据由使用者自行负责其来源、权限和合规性。
+本项目基于 [MIT License](LICENSE) 发布。导入的题库、课程资料和账号数据由使用者自行负责来源与权限。
