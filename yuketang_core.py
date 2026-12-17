@@ -24,7 +24,7 @@ AUTH_FIELDS = ("classroom_id", "sign", "university_id", "csrf_token", "session_i
 _RUN_DEFAULTS = {
     # 只接受本应用内置的平台档案，避免认证信息被发送到任意用户输入的地址。
     "platform_host": "changjiang.yuketang.cn",
-    "video_speed": 1.5,            # VIDEO_SPEED
+    "video_speed": 2.0,            # VIDEO_SPEED（已验证 3 并发 + 2x）
     "heartbeat_interval": 5,       # HEARTBEAT_INTERVAL
     "max_workers": 3,              # MAX_CONCURRENT_VIDEOS
     "skip_completed": True,        # SKIP_COMPLETED
@@ -220,7 +220,7 @@ class MockCore:
                 return
 
             duration = rng.uniform(180, 600)         # 模拟视频秒数
-            speed = max(0.25, float(params.get("video_speed", 1.5)))
+            speed = max(0.25, float(params.get("video_speed", 2.0)))
             real = duration / speed * (0.002 if fast else 0.02)
             real = max(0.6, min(1.5 if fast else 12.0, real))
             ticks = max(6, int(real / self.TICK))

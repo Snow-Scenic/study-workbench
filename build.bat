@@ -22,7 +22,7 @@ if errorlevel 1 (
 echo [1/2] 正在打包 无控制台桌面 EXE...
 rem 桌面版固定使用 Edge WebView2；排除 Anaconda/开发环境中可选的 Qt 后端，避免打入整套 Qt WebEngine。
 set "PYINSTALLER_CONFIG_DIR=%~dp0build\pyinstaller-cache"
-"%STUDY_WORKBENCH_PYTHON%" -m PyInstaller --noconfirm --clean --windowed --icon favicon.ico --add-data "templates;templates" --add-data "static;static" --add-data "favicon.ico;." --add-data "examples\demo-bank.json;question_banks" --add-data "LICENSE;." --hidden-import requests --hidden-import webview --hidden-import clr_loader --hidden-import pythonnet --exclude-module PyQt5 --exclude-module PyQt6 --exclude-module PySide2 --exclude-module PySide6 --exclude-module qtpy --onefile --name StudyWorkbench.Desktop.v1.3.1 desktop_app.py
+"%STUDY_WORKBENCH_PYTHON%" -m PyInstaller --noconfirm --clean --windowed --icon favicon.ico --add-data "templates;templates" --add-data "static;static" --add-data "favicon.ico;." --add-data "examples\demo-bank.json;question_banks" --add-data "LICENSE;." --hidden-import requests --hidden-import webview --hidden-import clr_loader --hidden-import pythonnet --exclude-module PyQt5 --exclude-module PyQt6 --exclude-module PySide2 --exclude-module PySide6 --exclude-module qtpy --onefile --name StudyWorkbench.Desktop.v1.3.2 desktop_app.py
 
 if errorlevel 1 (
     echo.
@@ -35,7 +35,7 @@ echo.
 echo [2/2] 打包完成！
 echo.
 echo 生成文件:
-echo   桌面原生模式: dist\StudyWorkbench.Desktop.v1.3.1.exe
+echo   桌面原生模式: dist\StudyWorkbench.Desktop.v1.3.2.exe
 echo.
 echo 已内置示例题库：7 道题，覆盖单选、多选、判断、英语和匹配等题型。
 echo       打开「题库管理」选择「示例题库」即可练习。

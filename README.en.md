@@ -39,6 +39,8 @@ Download the latest `StudyWorkbench.Desktop.*.exe` from [Releases](../../release
 
 > Demo classroom IDs such as `demo*`, `111`, `test`, and `000` only run the offline simulation. Use real course parameters to connect to a real course. Only operate courses you are authorized to access and comply with school and platform rules.
 
+> The default run profile is **3 concurrent workers + 2x playback speed + 5 s heartbeat** (verified as a combination). Adjust it under advanced run parameters when needed.
+
 ### Run from source
 
 ```powershell
@@ -71,7 +73,7 @@ Start with the public [example question bank](examples/demo-bank.json), which co
 
 All study data is stored locally by default. The desktop build writes `study_workbench_data.json` and `question_banks\` beside the EXE.
 
-If you use the course console, its parameters are only used to connect to the course platform you choose. Do not share cookies, session IDs, imported question banks, or private course information in issues, screenshots, or commits.
+If you use the course console, its parameters are only used to connect to the course platform you choose. Do not share cookies, session IDs, imported question banks, or private course information in issues, screenshots, or commits. `study_workbench_data.json`, `question_banks/`, `temp/`, and `*.har` are excluded from Git; the release EXE bundles only public UI assets and the `examples/demo-bank.json` sample bank.
 
 ## Course console attribution
 
@@ -92,7 +94,7 @@ python -m pip install pyinstaller
 .\build.bat
 ```
 
-The script creates `dist\StudyWorkbench.Desktop.v1.3.1.exe`, a windowed, portable EXE with the sample bank included. You can share this single file. Run it from a new writable folder before publishing, and follow the [release checklist](docs/RELEASE.md).
+The script creates `dist\StudyWorkbench.Desktop.v1.3.2.exe`, a windowed, portable EXE with the sample bank included. You can share this single file. Run it from a new writable folder before publishing, and follow the [release checklist](docs/RELEASE.md).
 
 ## Project layout
 

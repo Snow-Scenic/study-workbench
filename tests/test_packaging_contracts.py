@@ -2,6 +2,7 @@
 import ast
 import os
 from pathlib import Path
+import re
 import sys
 import types
 
@@ -15,11 +16,11 @@ def test_build_contract():
     assert '--hiddenimports' not in script
     assert script.count('--hidden-import ') == 4
     assert 'cd /d "%~dp0"' in script
-    name = 'StudyWorkbench.Desktop.v1.3.1'
+    name = 'StudyWorkbench.Desktop.v1.3.2'
     assert '--name ' + name + ' ' in script
     for doc in ['README.md', 'README.en.md']:
         assert 'dist\\' + name + '.exe' in text(doc)
-    desktop_build = script.split('StudyWorkbench.Desktop.v1.3.1', 1)[0]
+    desktop_build = script.split('StudyWorkbench.Desktop.v1.3.2', 1)[0]
     assert '--windowed' in desktop_build
     for module in ['PyQt5', 'PyQt6', 'PySide2', 'PySide6', 'qtpy']:
         assert f'--exclude-module {module}' in desktop_build
@@ -38,6 +39,36 @@ def test_bundled_demo_covers_supported_question_types():
     assert len(questions) == 7
     assert len({q['id'] for q in questions}) == len(questions)
     assert {q['type'] for q in questions} == {'single', 'multi', 'judge', 'TF', 'en_single', 'matching'}
+
+
+def test_private_state_and_scratch_are_excluded_from_source_and_bundle():
+    """本地课程凭据、题库、抓包与临时目录不得进入仓库或安装包。"""
+    ignore = text('.gitignore')
+    for rule in ('study_workbench_data.json', 'question_banks/', 'temp/', '*.har',
+                 '.window_state.json', '/desktop-python.txt', '.env', '*.log',
+                 'build/', 'dist/', 'StudyWorkbench.*.spec'):
+        assert rule in ignore
+    script = text('build.bat')
+    datas = re.findall(r'--add-data\s+"([^"]+)"', script)
+    assert sorted(datas) == [
+        'LICENSE;.',
+        'examples\\demo-bank.json;question_banks',
+        'favicon.ico;.',
+        'static;static',
+        'templates;templates',
+    ]
+    assert 'study_workbench_data' not in script
+    assert 'question_banks;question_banks' not in script
+
+
+def test_verified_parallel_speed_defaults():
+    core = text('yuketang_core.py')
+    assert '"video_speed": 2.0' in core
+    assert '"max_workers": 3' in core
+    for name in ['templates/index.html', 'templates/yuketang.html']:
+        page = text(name)
+        assert 'id="f_video_speed" value="2"' in page
+        assert 'id="f_max_workers" value="3"' in page
 
 
 def test_yuketang_platform_choice_is_available_in_both_shells():
@@ -110,7 +141,7 @@ def text(name):
 def test_desktop_uses_persistent_config_directory(monkeypatch, frozen):
     fake_sys = types.ModuleType('sys')
     fake_sys.frozen = frozen
-    fake_sys.executable = str(ROOT / 'dist' / 'StudyWorkbench.Desktop.v1.3.1.exe')
+    fake_sys.executable = str(ROOT / 'dist' / 'StudyWorkbench.Desktop.v1.3.2.exe')
     fake_sys._MEIPASS = str(ROOT / 'temporary_MEI')
     monkeypatch.setitem(sys.modules, 'sys', fake_sys)
     config = types.ModuleType('config')

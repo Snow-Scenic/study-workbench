@@ -9,6 +9,9 @@ venv/
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+cookies*.txt
 
 # 本地诊断与临时开发产物
 design-output/

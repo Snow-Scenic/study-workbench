@@ -361,7 +361,7 @@ class RealYukeCore:
     def execute(self, params, tasks, emit_task, emit_log, stop_event):
         cid = str(params.get("classroom_id", ""))
         sign = params.get("sign", "") or None
-        speed = max(0.25, float(params.get("video_speed", 1.5)))
+        speed = max(0.25, float(params.get("video_speed", 2.0)))
         interval = max(1, int(params.get("heartbeat_interval", 5)))
         summary = {"total": len(tasks), "completed": 0, "skipped": 0,
                    "failed": 0, "stopped": 0}

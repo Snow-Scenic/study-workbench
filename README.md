@@ -26,7 +26,7 @@
 
 ### Windows EXE（推荐）
 
-从 [Releases](../../releases) 下载 `StudyWorkbench.Desktop.v1.3.1.exe`，放到单独的可写目录后双击运行。
+从 [Releases](../../releases) 下载 `StudyWorkbench.Desktop.v1.3.2.exe`，放到单独的可写目录后双击运行。
 
 - 只显示应用窗口，不会出现命令行黑框
 - 无需安装 Python；需要 Microsoft Edge WebView2 Runtime（Windows 10/11 通常已包含）
@@ -43,6 +43,8 @@
 3. 点击「分析课程结构」，确认课程任务后再开始执行。任务状态和运行日志会显示在控制台内。
 
 > `demo*`、`111`、`test`、`000` 等演示课堂 ID 只会执行离线模拟；要连接真实课程，请填写实际课程参数。请仅操作自己有权限访问的课程，并遵守学校和平台规则。
+
+> 默认运行参数为 **3 路并发 + 2x 倍速 + 5 秒心跳**（已按该组合验证）；需要调整时打开「高级运行参数」。
 
 ### 源码运行
 
@@ -78,7 +80,7 @@ run_desktop.bat
 
 - 默认不保存 Cookie、会话 ID 等认证字段；它们只在当前运行中使用。
 - 只有手动勾选「记住登录凭据」后，认证字段才会以明文写入 `study_workbench_data.json`。仅应在受保护的个人电脑启用，切勿提交、分享或上传该文件。
-- `question_banks/`、`study_workbench_data.json`、日志、构建产物和本机 Python 配置均被 `.gitignore` 排除。
+- `question_banks/`、`study_workbench_data.json`、`temp/`、`*.har`、日志、构建产物和本机 Python 配置均被 `.gitignore` 排除；发布用的 EXE 仅打包公开界面资源和 `examples/demo-bank.json` 示例题库。
 
 ## 课程控制台说明
 
@@ -101,7 +103,7 @@ python -m pip install pyinstaller
 build.bat
 ```
 
-产物为 `dist\StudyWorkbench.Desktop.v1.3.1.exe`，可直接发送这一个文件。发布前请按 [Release 发布清单](docs/RELEASE.md) 在独立可写目录中验证 EXE 和内置示例题库。
+产物为 `dist\StudyWorkbench.Desktop.v1.3.2.exe`，可直接发送这一个文件。发布前请按 [Release 发布清单](docs/RELEASE.md) 在独立可写目录中验证 EXE 和内置示例题库。
 
 ## 项目结构
 

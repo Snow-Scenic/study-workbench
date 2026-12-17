@@ -53,7 +53,7 @@ def test_auth_fields_constant_complete():
 def test_defaults_filled():
     p = validate_params(dict(AUTH_OK))
     assert p["platform_host"] == "changjiang.yuketang.cn"
-    assert p["video_speed"] == 1.5
+    assert p["video_speed"] == 2.0
     assert p["heartbeat_interval"] == 5
     assert p["max_workers"] == 3
     assert p["skip_completed"] is True
@@ -83,7 +83,7 @@ def test_numeric_coercion_and_clamps():
         "skip_completed": "0",
     })
     assert p["max_workers"] == 8
-    assert p["video_speed"] == 1.5
+    assert p["video_speed"] == 2.0
     assert p["heartbeat_interval"] == 1
     assert p["richtext_stay_seconds"] == 0
     assert p["test_mode"] is True
